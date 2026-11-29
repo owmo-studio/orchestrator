@@ -1,9 +1,9 @@
 import * as activity from '@temporalio/activity';
-import {CancelledFailure} from '@temporalio/activity';
+import type {Browser, CDPSession, Page, Protocol} from 'puppeteer';
 import fs from 'fs';
 import path from 'path';
 import {MAX_RENDER_DURATION_MS} from '../constants';
-import {assertDirectoryWritable, composeEngineConfigURL, createZipArchive, delay} from '../common/helpers';
+import {assertDirectoryWritable, composeEngineConfigURL, createZipArchive} from '../common/helpers';
 import {logActivity} from '../common/logging';
 import {RenderFrame} from '../interfaces';
 import {BrowserManager} from '../managers/browser.manager';
@@ -14,41 +14,57 @@ interface Output {
     archive: string;
 }
 
+type TerminalStatus = {type: 'status'; data: 'done' | 'cancelled'} | {type: 'status'; data: 'error'; message: string};
+
 declare global {
     interface Window {
-        onMessageReceivedEvent: (e: MessageEvent) => void;
+        owmoRenderStatus: Promise<TerminalStatus>;
     }
+}
+
+// Puppeteer serializes this function into each new document before artwork runs.
+function listenForRenderStatus() {
+    if (window !== window.top) return;
+    window.owmoRenderStatus = new Promise(resolve => {
+        function onMessage(event: MessageEvent) {
+            if (!event.isTrusted || event.source !== window || event.origin !== window.origin) return;
+            const status = event.data;
+            if (status?.type !== 'status') return;
+            if (status.data === 'error' && typeof status.message === 'string') {
+                resolve({type: 'status', data: 'error', message: status.message});
+            } else if (status.data === 'done' || status.data === 'cancelled') {
+                resolve({type: 'status', data: status.data});
+            } else {
+                return;
+            }
+            window.removeEventListener('message', onMessage);
+        }
+        window.addEventListener('message', onMessage);
+    });
+}
+
+class RendererError extends Error {
+    override name = 'RendererError';
+}
+class RendererCancelled extends Error {
+    override name = 'RendererCancelled';
+}
+class PageScriptError extends Error {
+    override name = 'PageScriptError';
 }
 
 function pad(num: number) {
     return num < 10 ? '0' + num : num;
 }
 
-function isCancellationError(err: unknown): boolean {
-    if (err instanceof Error) {
-        return err.name === 'CancelledFailure' || /cancel+ed/i.test(err.message);
-    }
-    return false;
-}
-
-function isExpectedCancellationTeardownError(err: unknown): boolean {
-    if (!(err instanceof Error)) return false;
-    const message = err.message ?? '';
-    if (/Navigating frame was detached/i.test(message)) return true;
-    if (/LifecycleWatcher disposed/i.test(message)) return true;
-    if (/Target closed/i.test(message)) return true;
-    if (/Execution context was destroyed/i.test(message)) return true;
-    return false;
-}
-
 function shouldRestartBrowserAfterError(err: unknown): boolean {
-    if (!(err instanceof Error)) return false;
+    if (!(err instanceof Error) || err instanceof RendererError || err instanceof RendererCancelled || err instanceof PageScriptError) return false;
 
     const message = err.message ?? '';
     const name = err.name ?? '';
 
     if (/Output path unavailable/i.test(message)) return false;
-    if (/ProtocolError/i.test(name) && /timed out/i.test(message)) return true;
+    if (/Navigating frame was detached|LifecycleWatcher disposed|Execution context was destroyed/i.test(message)) return true;
     if (/ProtocolError/i.test(name)) return true;
     if (/Page\.navigate timed out/i.test(message)) return true;
     if (/Browser connect timeout/i.test(message)) return true;
@@ -65,55 +81,29 @@ function shouldRestartBrowserAfterError(err: unknown): boolean {
     return false;
 }
 
+// The render deadline may already have expired when cleanup starts.
+async function closeWithTimeout(operation: Promise<void>, label: string) {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+        await Promise.race([
+            operation,
+            new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(new Error(`${label} timed out during cleanup`)), 3000);
+            }),
+        ]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 export async function snapshotCanvasArchiveDownloads(params: RenderFrame): Promise<Output> {
     const context = activity.Context.current();
-    let cancellationRequested = false;
-    const cancellationGuard = context.cancelled.catch(async err => {
-        cancellationRequested = true;
-        logActivity({
-            context,
-            type: 'warn',
-            label: 'snapshotCanvasArchiveDownloads',
-            status: 'TERMINATION_DETECTED',
-            message: 'Temporal cancelled activity (workflow terminated/cancelled). Forcing browser restart.',
-            data: {
-                workflowId: context.info.workflowExecution.workflowId,
-                runId: context.info.workflowExecution.runId,
-                activityId: context.info.activityId,
-            },
-        });
-        await BrowserManager.requestRestart('activity-cancelled');
-        throw err;
-    });
-    const withCancellation = <T>(promise: Promise<T>) => Promise.race([promise, cancellationGuard]) as Promise<T>;
+    const signal = context.cancellationSignal;
+    const log = (type: 'info' | 'warn' | 'error', status: string, message?: string, data?: object) =>
+        logActivity({context, type, label: 'snapshotCanvasArchiveDownloads', status, message, data});
+    log('info', 'INVOKED', undefined, params);
 
-    logActivity({
-        context,
-        type: 'info',
-        label: 'snapshotCanvasArchiveDownloads',
-        status: 'INVOKED',
-        data: params,
-    });
-
-    const startTime: Date = new Date();
-    const startTimeMs = startTime.getTime();
-    const effectiveTimeoutMs = Math.max(1000, Math.min(params.timeout, MAX_RENDER_DURATION_MS));
-    const remainingTimeMs = () => Math.max(1, effectiveTimeoutMs - (Date.now() - startTimeMs));
-    const withStageDeadline = <T>(promise: Promise<T>, label: string) =>
-        Promise.race([
-            promise,
-            delay(remainingTimeMs()).then(() => {
-                throw new Error(`${label} exceeded render timeout of ${effectiveTimeoutMs}ms`);
-            }),
-        ]) as Promise<T>;
-
-    const intervalId = setInterval(() => {
-        try {
-            activity.heartbeat();
-        } catch {}
-    }, 5000);
-
-    const URL = composeEngineConfigURL(params.url, {
+    const url = composeEngineConfigURL(params.url, {
         seed: params.seed,
         renderMethod: 'offline',
         frame: params.frame.index,
@@ -124,292 +114,252 @@ export async function snapshotCanvasArchiveDownloads(params: RenderFrame): Promi
         devicePixelRatio: params.devicePixelRatio,
         keepCanvasOnDestroy: true,
     });
-
-    const extension = (ext: string) => {
-        if (params.frame.isPadded) {
-            const paddedFrame = String(params.frame.index).padStart(params.frame.padding, '0');
-            return `${paddedFrame}.${ext}`;
-        }
-        return ext;
-    };
-
-    const filepath = `${params.outputRootPath}/${params.seed}.${extension('png')}`;
-
-    const browser = await withCancellation(BrowserManager.getConnectedBrowser());
-    let client: any;
-
-    const guids: {[key: string]: string} = {};
-    const downloadsInProgress: Array<Promise<string>> = [];
-    const archivePath = `${params.outputRootPath}/${params.seed}.${extension('zip')}`;
-
-    const onDownloadWillBegin = (event: {suggestedFilename: string; guid: string}) => {
-        const {suggestedFilename, guid} = event;
-        const newFileName = `${params.seed}.${suggestedFilename}`;
-        const oldFilePath = path.resolve(params.outputRootPath, event.guid);
-        const newFilePath = path.resolve(params.outputRootPath, newFileName);
-        guids[guid] = newFileName;
-
-        const downloadPromise: Promise<string> = new Promise((resolve, reject) => {
-            const onDownloadProgress = async (downloadEvent: {guid: string; state: string}) => {
-                if (guid !== downloadEvent.guid) return;
-
-                if (downloadEvent.state === 'completed') {
-                    try {
-                        if (fs.existsSync(newFilePath)) {
-                            fs.unlinkSync(newFilePath);
-                        }
-                        fs.renameSync(oldFilePath, newFilePath);
-                        resolve(newFilePath);
-                    } catch (err) {
-                        reject(err);
-                    } finally {
-                        client.off('Browser.downloadProgress', onDownloadProgress);
-                    }
-                } else if (downloadEvent.state === 'canceled') {
-                    client.off('Browser.downloadProgress', onDownloadProgress);
-                    reject(new Error(`Download canceled for guid=${guid}`));
-                }
-            };
-
-            client.on('Browser.downloadProgress', onDownloadProgress);
-        });
-
-        downloadsInProgress.push(downloadPromise);
-    };
-
-    let downloadHealthInterval: NodeJS.Timeout | null = null;
-
-    try {
-        client = await withCancellation(withStageDeadline(browser.target().createCDPSession(), 'createCDPSession'));
-
-        assertDirectoryWritable(params.outputRootPath);
-
-        await withCancellation(
-            withStageDeadline(
-                client.send('Browser.setDownloadBehavior', {
-                    behavior: 'allowAndName',
-                    downloadPath: params.outputRootPath,
-                    eventsEnabled: true,
-                }),
-                'setDownloadBehavior',
-            ),
-        );
-
-        client.on('Browser.downloadWillBegin', onDownloadWillBegin);
-
-        const page = await withCancellation(withStageDeadline(browser.newPage(), 'newPage'));
-
-        let messageReceived = false;
-
-        await withCancellation(
-            withStageDeadline(
-                page.exposeFunction('onMessageReceivedEvent', (e: MessageEvent) => {
-                    if (e.isTrusted) messageReceived = true;
-                }),
-                'exposeFunction',
-            ),
-        );
-
-        await withCancellation(
-            withStageDeadline(
-                page.evaluateOnNewDocument(() => {
-                    window.addEventListener('message', (e: MessageEvent) => {
-                        window.onMessageReceivedEvent(e);
-                    });
-                }),
-                'evaluateOnNewDocument',
-            ),
-        );
-
-        page.on('pageerror', error => {
-            const message = error instanceof Error ? error.message : String(error);
-            const data = error instanceof Error ? {name: error.name, message: error.message, stack: error.stack} : {error};
-
-            logActivity({
-                context,
-                type: 'error',
-                label: 'snapshotCanvasArchiveDownloads',
-                status: 'ERROR',
-                message,
-                data,
-            });
-        });
-
-        page.on('console', message => {
-            logActivity({
-                context,
-                type: 'info',
-                label: 'snapshotCanvasArchiveDownloads',
-                status: 'CONSOLE',
-                message: `${message.text()}`,
-            });
-        });
-
-        await withCancellation(withStageDeadline(page.setCacheEnabled(false), 'setCacheEnabled'));
-
-        await withCancellation(
-            withStageDeadline(
-                page.setViewport({
-                    width: params.width,
-                    height: params.height,
-                    deviceScaleFactor: 1,
-                }),
-                'setViewport',
-            ),
-        );
-
-        await withCancellation(withStageDeadline(page.goto(URL, {timeout: 0, waitUntil: 'domcontentloaded'}), 'goto'));
-
-        await withCancellation(
-            withStageDeadline(
-                new Promise<'done' | 'timeout'>(resolve => {
-                    const interval = setInterval(() => {
-                        if (messageReceived) {
-                            clearInterval(interval);
-                            const waitToResolve = downloadsInProgress.length > 0 ? 1000 : 0;
-                            setTimeout(() => resolve('done'), waitToResolve);
-                        }
-                    }, 100);
-                    setTimeout(() => {
-                        clearInterval(interval);
-                        resolve('timeout');
-                    }, remainingTimeMs());
-                }),
-                'render-complete wait',
-            ),
-        );
-
-        await withCancellation(
-            withStageDeadline(
-                Promise.race([
-                    Promise.all(downloadsInProgress),
-                    new Promise<never>((_, reject) => {
-                        downloadHealthInterval = setInterval(async () => {
-                            if (!(await BrowserManager.isBrowserAlive())) {
-                                reject(new Error('Browser process died during download'));
-                            }
-                        }, 1000);
-                    }),
-                ]),
-                'download wait',
-            ),
-        );
-
-        if (downloadsInProgress.length > 0) {
-            assertDirectoryWritable(params.outputRootPath);
-            const filePaths: Array<string> = [];
-            for (const key of Object.keys(guids)) filePaths.push(path.resolve(params.outputRootPath, guids[key]));
-            await withCancellation(withStageDeadline(createZipArchive(filePaths, archivePath), 'createZipArchive'));
-            await withCancellation(delay(1000));
-        }
-
-        const canvasData = await withCancellation(
-            withStageDeadline(
-                page.evaluate(() => {
-                    const canvas = document.querySelector('canvas') as HTMLCanvasElement;
-                    return canvas.toDataURL('image/png');
-                }),
-                'capture canvas',
-            ),
-        );
-
-        assertDirectoryWritable(params.outputRootPath);
-        const canvasDataBuffer = Buffer.from(canvasData.split(',')[1], 'base64');
-        fs.writeFileSync(filepath, canvasDataBuffer);
-
-        await withCancellation(withStageDeadline(page.close(), 'page.close'));
-    } catch (err) {
-        const isCancelled = isCancellationError(err);
-        const isExpectedTeardown = isExpectedCancellationTeardownError(err);
-        const terminated = cancellationRequested || isCancelled;
-        const shouldRestartBrowser = !terminated && shouldRestartBrowserAfterError(err);
-
-        if (terminated || isExpectedTeardown) {
-            logActivity({
-                context,
-                type: 'warn',
-                label: 'snapshotCanvasArchiveDownloads',
-                status: 'TERMINATED',
-                message: 'Render activity stopped due to workflow termination/cancellation.',
-                data: err instanceof Error ? {name: err.name, message: err.message} : {error: err},
-            });
-
-            if (terminated) {
-                throw new CancelledFailure('Activity cancelled by workflow termination', [], err instanceof Error ? err : undefined);
-            }
-        } else {
-            if (shouldRestartBrowser) {
-                logActivity({
-                    context,
-                    type: 'warn',
-                    label: 'snapshotCanvasArchiveDownloads',
-                    status: 'BROWSER_RESTART',
-                    message: 'Restarting browser after recoverable browser/protocol failure.',
-                    data: err instanceof Error ? {name: err.name, message: err.message} : {error: err},
-                });
-
-                try {
-                    await BrowserManager.requestRestart('recoverable-browser-error');
-                } catch (restartErr) {
-                    logActivity({
-                        context,
-                        type: 'warn',
-                        label: 'snapshotCanvasArchiveDownloads',
-                        status: 'BROWSER_RESTART_FAILED',
-                        message: restartErr instanceof Error ? restartErr.message : String(restartErr),
-                        data: restartErr instanceof Error ? {name: restartErr.name, message: restartErr.message, stack: restartErr.stack} : {error: restartErr},
-                    });
-                }
-            }
-
-            logActivity({
-                context,
-                type: 'error',
-                label: 'snapshotCanvasArchiveDownloads',
-                status: 'ERROR',
-                message: err instanceof Error ? err.message : String(err),
-                data: err instanceof Error ? {name: err.name, message: err.message, stack: err.stack} : {error: err},
-            });
-        }
-
-        throw err;
-    } finally {
-        clearInterval(intervalId);
-        if (downloadHealthInterval) clearInterval(downloadHealthInterval);
-        if (client) {
-            client.off('Browser.downloadWillBegin', onDownloadWillBegin);
-            try {
-                await client.detach();
-            } catch {}
-        }
+    const frameSuffix = params.frame.isPadded ? `.${String(params.frame.index).padStart(params.frame.padding, '0')}` : '';
+    const basename = path.join(params.outputRootPath, params.seed + frameSuffix);
+    const started = Date.now();
+    const duration = Math.max(1000, Math.min(params.timeout, MAX_RENDER_DURATION_MS));
+    let stage = 'connect';
+    const timeoutError = () => new Error(`${stage} exceeded render timeout of ${duration}ms`);
+    let rejectWait!: (err: Error) => void;
+    const interrupted = new Promise<never>((_, reject) => {
+        rejectWait = reject;
+    });
+    // Events can arrive between awaited stages, including during cleanup.
+    void interrupted.catch(() => {});
+    let failure: Error | undefined;
+    function interrupt(error: Error) {
+        failure ??= error;
+        rejectWait(failure);
+    }
+    function checkActive() {
+        signal.throwIfAborted();
+        if (failure) throw failure;
+        if (Date.now() - started >= duration) throw timeoutError();
+    }
+    async function wait<T>(label: string, operation: () => Promise<T>): Promise<T> {
+        stage = label;
+        checkActive();
+        return Promise.race([operation(), interrupted]);
+    }
+    const restart = async (reason: string) => {
         try {
-            await browser.disconnect();
-        } catch {}
-        await BrowserManager.markCaptureEnd();
+            await BrowserManager.requestRestart(reason);
+        } catch (err) {
+            log('warn', 'BROWSER_RESTART_FAILED', String(err));
+        }
+    };
+    const onCancel = () => {
+        log('warn', 'TERMINATED', 'Temporal cancelled the capture. Requesting a browser restart.');
+        interrupt(signal.reason);
+        void restart('activity-cancelled');
+    };
+    signal.addEventListener('abort', onCancel, {once: true});
+    if (signal.aborted) onCancel();
+    const deadline = setTimeout(() => interrupt(timeoutError()), duration);
+    const heartbeat = setInterval(() => {
+        try {
+            context.heartbeat();
+        } catch (err) {
+            interrupt(err instanceof Error ? err : new Error(String(err)));
+        }
+    }, 5000);
+
+    let announcementTimer: NodeJS.Timeout | undefined;
+    function allowDownloadAnnouncements(ms: number) {
+        return wait(
+            'download announcements',
+            () =>
+                new Promise<void>(resolve => {
+                    announcementTimer = setTimeout(resolve, ms);
+                }),
+        );
     }
 
-    const endTime: Date = new Date();
+    let browser: Browser | undefined;
+    let client: CDPSession | undefined;
+    let page: Page | undefined;
+    let staging: string | undefined;
+    let releasing = false;
+    let cleanupFailure: Error | undefined;
+    async function cleanup(label: string, operation: () => Promise<void>) {
+        try {
+            await operation();
+        } catch (err) {
+            cleanupFailure ??= err instanceof Error ? err : new Error(String(err));
+            log('warn', 'CLEANUP_FAILED', `${label}: ${String(err)}`);
+        }
+    }
+    const downloads = new Map<string, {filename: string; completed: Promise<void>; complete: () => void}>();
+    function onDownload({guid, suggestedFilename}: Protocol.Browser.DownloadWillBeginEvent) {
+        let complete!: () => void;
+        const completed = new Promise<void>(resolve => {
+            complete = resolve;
+        });
+        downloads.set(guid, {filename: path.basename(params.seed) + '.' + path.basename(suggestedFilename), completed, complete});
+    }
+    function onProgress({guid, state}: Protocol.Browser.DownloadProgressEvent) {
+        const download = downloads.get(guid);
+        if (!download) return;
+        if (state === 'completed') download.complete();
+        if (state === 'canceled') interrupt(new Error(`Download canceled for guid=${guid}`));
+    }
 
-    const diff: number = endTime.getTime() - startTime.getTime();
-    const seconds = Math.floor(diff / 1000);
-    const minutes = Math.floor(seconds / 60);
-    const hours = Math.floor(minutes / 60);
-    const remainingMinutes = minutes % 60;
-    const remainingSeconds = seconds % 60;
+    const onPageError = (err: unknown) => interrupt(new PageScriptError(`Artwork page error: ${err instanceof Error ? err.message : String(err)}`));
+    const onCrash = (err: Error) => interrupt(new Error(`Page crashed: ${err.message}`));
+    const onClose = () => interrupt(new Error('Target closed during render'));
+    const onDisconnect = () => interrupt(new Error('Browser closed during render'));
+    async function releaseBrowser(connection: Browser) {
+        try {
+            await connection.disconnect();
+        } finally {
+            await BrowserManager.markCaptureEnd();
+        }
+    }
+    try {
+        try {
+            // A connection (and its capture count) can arrive after cancellation.
+            const connection = await wait('connect', async () => {
+                const connection = await BrowserManager.getConnectedBrowser();
+                if (releasing) {
+                    await releaseBrowser(connection);
+                } else {
+                    browser = connection;
+                    browser.on('disconnected', onDisconnect);
+                }
+                return connection;
+            });
+            const ownedPage = await wait('newPage', async () => {
+                const ownedPage = await connection.newPage();
+                if (releasing) {
+                    await closeWithTimeout(ownedPage.close(), 'page.close');
+                } else {
+                    page = ownedPage;
+                    page.on('pageerror', onPageError);
+                    page.on('error', onCrash);
+                    page.on('close', onClose);
+                }
+                return ownedPage;
+            });
+            client = await wait('createCDPSession', () => connection.target().createCDPSession());
+            const session = client;
+            assertDirectoryWritable(params.outputRootPath);
+            staging = fs.mkdtempSync(path.join(params.outputRootPath, '.capture-'));
+            const downloadPath = path.join(staging, 'downloads');
+            fs.mkdirSync(downloadPath);
+            session.on('Browser.downloadWillBegin', onDownload);
+            session.on('Browser.downloadProgress', onProgress);
+            await wait('setDownloadBehavior', () =>
+                session.send('Browser.setDownloadBehavior', {
+                    behavior: 'allowAndName',
+                    downloadPath,
+                    eventsEnabled: true,
+                }),
+            );
+            await wait('install render listener', () => ownedPage.evaluateOnNewDocument(listenForRenderStatus));
+            ownedPage.on('console', message => log('info', 'CONSOLE', message.text()));
+            await wait('setCacheEnabled', () => ownedPage.setCacheEnabled(false));
+            await wait('setViewport', () => ownedPage.setViewport({width: params.width, height: params.height, deviceScaleFactor: 1}));
+            await wait('goto', () => ownedPage.goto(url, {timeout: 0, waitUntil: 'domcontentloaded'}));
 
-    const result = {
-        screenshot: filepath,
-        archive: Object.keys(guids).length > 0 ? archivePath : '',
-        timeToRender: `${pad(hours)}:${pad(remainingMinutes)}:${pad(remainingSeconds)}`,
-    };
+            // evaluate reads only the main frame and transfers the plain terminal payload.
+            const status = await wait('render-complete wait', () => ownedPage.evaluate(() => window.owmoRenderStatus));
+            if (status?.type !== 'status') throw new RendererError('Missing renderer status');
+            if (status.data === 'error') throw new RendererError(status.message);
+            if (status.data === 'cancelled') throw new RendererCancelled('Renderer cancelled');
+            if (status.data !== 'done') throw new RendererError('Unknown renderer status');
 
-    logActivity({
-        context,
-        type: 'info',
-        label: 'snapshotCanvasArchiveDownloads',
-        status: 'COMPLETED',
-        data: result,
-    });
+            // CDP announces downloads independently of the page's terminal message.
+            await allowDownloadAnnouncements(100);
+            if (downloads.size) {
+                await allowDownloadAnnouncements(1000);
+                // Map iteration also visits downloads announced while an earlier one is pending.
+                await wait('download wait', async () => {
+                    for (const download of downloads.values()) await download.completed;
+                });
+            }
+            session.off('Browser.downloadWillBegin', onDownload);
 
-    return result;
+            const directory = staging;
+            if (downloads.size) {
+                const files = new Set<string>();
+                for (const [guid, download] of downloads) {
+                    const file = path.join(downloadPath, download.filename);
+                    fs.renameSync(path.join(downloadPath, guid), file);
+                    files.add(file);
+                }
+                await wait('createZipArchive', () => createZipArchive([...files], path.join(directory, 'archive.zip')));
+            }
+            const canvasData = await wait('capture canvas', () =>
+                ownedPage.evaluate(() => {
+                    const canvas = document.querySelector('canvas');
+                    if (!canvas) throw new Error('Final render canvas is missing');
+                    return canvas.toDataURL('image/png');
+                }),
+            );
+            checkActive();
+            fs.writeFileSync(path.join(directory, 'capture.png'), Buffer.from(canvasData.split(',')[1], 'base64'));
+        } catch (err) {
+            failure ??= err instanceof Error ? err : new Error(String(err));
+            throw failure;
+        } finally {
+            releasing = true;
+            if (client) {
+                client.off('Browser.downloadWillBegin', onDownload);
+                client.off('Browser.downloadProgress', onProgress);
+            }
+            if (page && !page.isClosed()) {
+                page.off('close', onClose);
+                const ownedPage = page;
+                await cleanup('page.close', () => closeWithTimeout(ownedPage.close(), 'page.close'));
+            }
+            if (client) {
+                const session = client;
+                await cleanup('CDP detach', () => closeWithTimeout(session.detach(), 'CDP detach'));
+            }
+            if (browser) {
+                browser.off('disconnected', onDisconnect);
+                const connection = browser;
+                await cleanup('browser disconnect', () => releaseBrowser(connection));
+            }
+        }
+        if (cleanupFailure) throw cleanupFailure;
+        checkActive();
+        const archive = downloads.size ? basename + '.zip' : '';
+        if (archive) fs.renameSync(path.join(staging!, 'archive.zip'), archive);
+        const screenshot = basename + '.png';
+        fs.renameSync(path.join(staging!, 'capture.png'), screenshot);
+
+        const seconds = Math.floor((Date.now() - started) / 1000);
+        const timeToRender = `${pad(Math.floor(seconds / 3600))}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
+        const result = {timeToRender, screenshot, archive};
+        log('info', 'COMPLETED', undefined, result);
+        return result;
+    } catch (err) {
+        signal.throwIfAborted();
+        const error = failure ?? err;
+        if (cleanupFailure || shouldRestartBrowserAfterError(error)) {
+            log('warn', 'BROWSER_RESTART', String(error));
+            await restart('recoverable-browser-error');
+        }
+        signal.throwIfAborted();
+        log(
+            'error',
+            error instanceof RendererCancelled ? 'RENDERER_CANCELLED' : 'ERROR',
+            String(error),
+            error instanceof Error ? {stack: error.stack} : undefined,
+        );
+        throw error;
+    } finally {
+        clearInterval(heartbeat);
+        clearTimeout(deadline);
+        clearTimeout(announcementTimer);
+        signal.removeEventListener('abort', onCancel);
+        if (staging) {
+            try {
+                fs.rmSync(staging, {recursive: true, force: true});
+            } catch (err) {
+                log('warn', 'CLEANUP_FAILED', `Could not remove ${staging}: ${String(err)}`);
+            }
+        }
+    }
 }

@@ -1,6 +1,6 @@
 {
     "name": "@owmo/orchestrator",
-    "version": "0.8.4",
+    "version": "0.8.5",
     "private": true,
     "scripts": {
         "submit": "ts-node src/clients/submit.cli.ts",
@@ -10,7 +10,8 @@
         "worker.script": "ts-node src/workers/worker.script.ts",
         "worker.script.prod": "NODE_ENV=production ts-node src/workers/worker.script.ts",
         "submit.prod": "NODE_ENV=production ts-node src/clients/submit.cli.ts",
-        "clean": "rm -rf ./lib & rm -rf ./out/*"
+        "clean": "rm -rf ./lib & rm -rf ./out/*",
+        "test": "node --test --require ts-node/register tests/*.test.cjs"
     },
     "nodemonConfig": {
         "execMap": {
