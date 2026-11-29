@@ -1,8 +1,8 @@
 {
-    "extends": "@tsconfig/node18/tsconfig.json",
-    "version": "4.4.2",
+    "extends": "@tsconfig/node22/tsconfig.json",
     "compilerOptions": {
-        "lib": ["DOM"],
+        "lib": ["ES2024", "DOM"],
+        "types": ["node"],
         "esModuleInterop": true,
         "allowSyntheticDefaultImports": true,
         "declaration": true,

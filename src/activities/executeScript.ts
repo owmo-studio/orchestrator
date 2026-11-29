@@ -15,7 +15,9 @@ export async function executeScript(params: ScriptExec): Promise<void> {
         if (!childProcess || childProcess.exitCode !== null || childProcess.killed) return;
         try {
             childProcess.kill(signal);
-        } catch {}
+        } catch {
+            // The child can exit between the status check and the signal.
+        }
     };
 
     const cancellationGuard = context.cancelled.catch(async err => {
@@ -27,8 +29,8 @@ export async function executeScript(params: ScriptExec): Promise<void> {
             status: 'TERMINATION_DETECTED',
             message: 'Temporal cancelled script activity. Stopping child process.',
             data: {
-                workflowId: context.info.workflowExecution.workflowId,
-                runId: context.info.workflowExecution.runId,
+                workflowId: context.info.workflowExecution?.workflowId,
+                runId: context.info.workflowExecution?.runId,
                 activityId: context.info.activityId,
                 label: params.label,
             },
@@ -110,8 +112,6 @@ export async function executeScript(params: ScriptExec): Promise<void> {
                 });
             }),
         );
-    } catch (err) {
-        throw err;
     } finally {
         terminateChild('SIGTERM');
     }

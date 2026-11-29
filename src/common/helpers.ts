@@ -95,10 +95,12 @@ export function assertDirectoryWritable(dirPath: string): void {
     } catch (err) {
         try {
             if (fs.existsSync(probePath)) fs.unlinkSync(probePath);
-        } catch {}
+        } catch {
+            // Preserve the original write error if the probe cannot be removed.
+        }
 
         const reason = err instanceof Error ? err.message : String(err);
-        throw new Error(`Output path unavailable: ${dirPath} is not writable (${reason})`);
+        throw new Error(`Output path unavailable: ${dirPath} is not writable (${reason})`, {cause: err});
     }
 }
 
