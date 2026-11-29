@@ -3,7 +3,7 @@ import ps from 'ps-node';
 import puppeteer, {Browser} from 'puppeteer';
 import {promisify} from 'util';
 import {MAX_BROWSER_RSS_GROWTH_FACTOR, MAX_BROWSER_RSS_GROWTH_MB, MAX_BROWSER_RSS_MB} from '../constants';
-import {delay, throwIfUndefined} from '../common/helpers';
+import {closeWithTimeout, delay, throwIfUndefined} from '../common/helpers';
 import {logProcessEvent} from '../common/logging';
 
 interface ProcessError extends Error {
@@ -328,7 +328,7 @@ export class BrowserManager {
         // Attempt graceful shutdown
         if (this.instance.browser) {
             try {
-                await this.instance.browser.close();
+                await closeWithTimeout(this.instance.browser.close(), 'browser.close', 5000);
             } catch (err: unknown) {
                 if (err instanceof Error && (err.message.includes('Target closed') || err.message.includes('Navigating frame was detached'))) {
                     console.warn('Browser was already closed:', err.message);

@@ -3,7 +3,7 @@ import type {Browser, CDPSession, Page, Protocol} from 'puppeteer';
 import fs from 'fs';
 import path from 'path';
 import {MAX_RENDER_DURATION_MS} from '../constants';
-import {assertDirectoryWritable, composeEngineConfigURL, createZipArchive} from '../common/helpers';
+import {assertDirectoryWritable, closeWithTimeout, composeEngineConfigURL, createZipArchive} from '../common/helpers';
 import {logActivity} from '../common/logging';
 import {RenderFrame} from '../interfaces';
 import {BrowserManager} from '../managers/browser.manager';
@@ -79,21 +79,6 @@ function shouldRestartBrowserAfterError(err: unknown): boolean {
     if (/Connection terminated/i.test(message)) return true;
 
     return false;
-}
-
-// The render deadline may already have expired when cleanup starts.
-async function closeWithTimeout(operation: Promise<void>, label: string) {
-    let timer: NodeJS.Timeout | undefined;
-    try {
-        await Promise.race([
-            operation,
-            new Promise<never>((_, reject) => {
-                timer = setTimeout(() => reject(new Error(`${label} timed out during cleanup`)), 3000);
-            }),
-        ]);
-    } finally {
-        clearTimeout(timer);
-    }
 }
 
 export async function snapshotCanvasArchiveDownloads(params: RenderFrame): Promise<Output> {

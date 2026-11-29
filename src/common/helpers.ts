@@ -102,6 +102,21 @@ export function assertDirectoryWritable(dirPath: string): void {
     }
 }
 
+// The render deadline may already have expired when cleanup starts.
+export async function closeWithTimeout(operation: Promise<void>, label: string, timeoutMs = 3000) {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+        await Promise.race([
+            operation,
+            new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(new Error(`${label} timed out during cleanup`)), timeoutMs);
+            }),
+        ]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 export function delay(time: number) {
     return new Promise(resolve => setTimeout(resolve, time));
 }
