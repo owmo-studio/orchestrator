@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Maintenance
+
+- Updated `@owmo/engine` from 0.7.3 to 0.8.0 for render configuration types.
+
 ## 0.8.6 — 2026-11-29
 
 ### Fixes
