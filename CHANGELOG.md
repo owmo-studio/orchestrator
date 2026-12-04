@@ -1,10 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 — 2026-12-04
+
+### Features
+
+- New exploration batches and the CLI's suggested seed use Engine 1.0.0's format of 64 lowercase hexadecimal digits. Supplied seeds keep their exact value, including any `0x` prefix. Existing exploration batches keep their seed format when they resume.
+
+### Fixes
+
+- Render URLs now accept literal percent signs in Engine configuration values such as CSS widths. Job settings override URL configuration values, and application query parameters stay in the URL.
 
 ### Maintenance
 
-- Updated `@owmo/engine` from 0.7.3 to 0.8.0 for render configuration types.
+- Updated `@owmo/engine` from 0.7.3 to 1.0.0.
 
 ## 0.8.6 — 2026-11-29
 

@@ -1,6 +1,6 @@
 {
     "name": "@owmo/orchestrator",
-    "version": "0.8.6",
+    "version": "0.9.0",
     "private": true,
     "scripts": {
         "submit": "ts-node src/clients/submit.cli.ts",
