@@ -1,4 +1,5 @@
 export type Frame = number;
+export type SeedFormat = 'hex' | 'prefixed-hex';
 
 export interface RenderFrame {
     uuid: string;

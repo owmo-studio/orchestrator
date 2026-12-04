@@ -2,7 +2,8 @@ import {continueAsNew, proxyActivities} from '@temporalio/workflow';
 import * as activities from '../activities';
 import {MAX_CONTINUATION_CHUNK_SIZE, MAX_WORKFLOW_COMMAND_BATCH} from '../constants';
 import {EventScript} from '../event-scripts/run-pre-posts';
-import {ScriptConfig} from '../interfaces';
+import {ScriptConfig, SeedFormat} from '../interfaces';
+import {getExplorationSeeds} from './getExplorationSeeds';
 
 interface Params {
     uuid: string;
@@ -15,6 +16,7 @@ interface Params {
     seeds?: Array<string>;
     seedCount?: number;
     seedOffset?: number;
+    seedFormat?: SeedFormat;
     subDirectory?: string;
     scriptConfig?: ScriptConfig;
     skipWorkPre?: boolean;
@@ -22,10 +24,6 @@ interface Params {
 }
 
 const {makeFsDirectory} = proxyActivities<typeof activities>({
-    startToCloseTimeout: '1 minute',
-});
-
-const {getArrayOfHashes} = proxyActivities<typeof activities>({
     startToCloseTimeout: '1 minute',
 });
 
@@ -57,15 +55,13 @@ export async function renderFrames(params: Params): Promise<void> {
     let seedsForThisRun: Array<string>;
     let remainingSeeds: Array<string> | undefined;
     let remainingSeedCount = 0;
+    let seedFormat = params.seedFormat;
 
     if (isExploration) {
         const count = Math.min(MAX_CONTINUATION_CHUNK_SIZE, params.seedCount ?? 0);
-        const {hashes} = await getArrayOfHashes({
-            uuid: params.uuid,
-            count,
-            offset: seedOffset,
-        });
-        seedsForThisRun = hashes;
+        const batch = await getExplorationSeeds(params, count);
+        seedsForThisRun = batch.hashes;
+        seedFormat = batch.seedFormat;
         remainingSeedCount = Math.max(0, (params.seedCount ?? 0) - count);
     } else {
         const allSeeds = params.seeds ?? [];
@@ -110,6 +106,7 @@ export async function renderFrames(params: Params): Promise<void> {
             seeds: undefined,
             seedCount: remainingSeedCount,
             seedOffset: seedOffset + seedsForThisRun.length,
+            seedFormat,
             skipWorkPre: true,
             outputDirectory,
         });

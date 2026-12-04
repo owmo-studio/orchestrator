@@ -14,6 +14,7 @@ class ContinueAsNew {
 
 function loadWorkflowHarness() {
     let workflows;
+    let continuedFromExecutionRunId;
     const captures = [];
     const continuations = [];
     const childIds = new Set();
@@ -25,8 +26,9 @@ function loadWorkflowHarness() {
         },
     };
 
-    async function run(name, params) {
+    async function run(name, params, previousRunId) {
         for (;;) {
+            continuedFromExecutionRunId = previousRunId;
             const countBeforeRun = captures.length;
             try {
                 return await workflows[name](params);
@@ -35,6 +37,7 @@ function loadWorkflowHarness() {
                 assert.ok(captures.length > countBeforeRun, `${name} continued without scheduling a capture`);
                 continuations.push(name);
                 params = err.params;
+                previousRunId = 'previous-run';
             }
         }
     }
@@ -45,6 +48,7 @@ function loadWorkflowHarness() {
     const sdkModule = require.cache[require.resolve('@temporalio/workflow')];
     sdkModule.exports = {
         proxyActivities: () => activities,
+        workflowInfo: () => ({continuedFromExecutionRunId}),
         async continueAsNew(params) {
             throw new ContinueAsNew(structuredClone(params));
         },
@@ -60,11 +64,11 @@ function loadWorkflowHarness() {
         sdkModule.exports = sdk;
     }
 
-    return async (name, params) => {
+    return async (name, params, previousRunId) => {
         captures.length = 0;
         continuations.length = 0;
         childIds.clear();
-        await run(name, params);
+        await run(name, params, previousRunId);
         return {captures, continuations};
     };
 }
@@ -84,7 +88,8 @@ test('workflow scheduling across continuations', async t => {
     t.mock.method(Context, 'current', () => ({log: {info() {}}}));
 
     await t.test('exploration schedules each of the 9,999 deterministic seeds exactly once', async () => {
-        const {hashes} = await getArrayOfHashes({uuid: job.uuid, count: itemCount});
+        const {hashes} = await getArrayOfHashes({uuid: job.uuid, count: itemCount, seedFormat: 'hex'});
+        assert.ok(hashes.every(seed => /^[0-9a-f]{64}$/.test(seed)));
         const {captures, continuations} = await run('exploreFrames', {...job, count: itemCount});
         assert.ok(continuations.includes('renderFrames'), 'the child render workflow must cross a continuation boundary');
         assertScheduledOnce(
@@ -93,13 +98,42 @@ test('workflow scheduling across continuations', async t => {
         );
     });
 
+    await t.test('pre-upgrade activity retries and continuations keep the original prefix', async () => {
+        const count = 2;
+        const offset = 100;
+        const {hashes} = await getArrayOfHashes({uuid: job.uuid, count, offset});
+        const current = await getArrayOfHashes({uuid: job.uuid, count, offset, seedFormat: 'hex'});
+        assert.deepEqual(
+            hashes,
+            current.hashes.map(seed => '0x' + seed),
+        );
+        for (const name of ['renderFrames', 'renderSequences']) {
+            const {captures} = await run(
+                name,
+                {
+                    ...job,
+                    seedCount: count,
+                    seedOffset: offset,
+                    skipWorkPre: true,
+                    sequence: {ranges: [{start: 1, end: 1}], fps: 24, padding: 4},
+                },
+                'previous-run',
+            );
+            assert.deepEqual(
+                captures.map(capture => capture.seed),
+                hashes,
+            );
+        }
+    });
+
     await t.test('a sequence schedules each frame from 1 through 9,999 exactly once', async () => {
         const {captures, continuations} = await run('renderSequences', {
             ...job,
-            seeds: ['sequence-seed'],
+            seeds: ['0x001'],
             sequence: {ranges: [{start: 1, end: itemCount}], fps: 24, padding: 4},
             perSeedDirectory: false,
         });
+        assert.ok(captures.every(capture => capture.seed === '0x001'));
         assert.ok(continuations.includes('renderSegment'), 'the segment workflow must cross a continuation boundary');
         assertScheduledOnce(
             captures.map(capture => capture.frame.index),

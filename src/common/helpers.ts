@@ -18,7 +18,7 @@ export function composeEngineConfigURL(url: string, engineConfig: Engine.Configu
     const configExtras = urlSearchParams.get('config');
 
     if (configExtras) {
-        const extrasObj = JSON.parse(decodeURIComponent(configExtras));
+        const extrasObj = JSON.parse(configExtras);
         const configObj = JSON.parse(config);
 
         if (isPlainObject(extrasObj) && isPlainObject(configObj)) {
@@ -38,7 +38,7 @@ export function isPlainObject(obj: any): obj is Record<string, any> {
 
 export function makeHashStringUsingPRNG(prng: seedrandom.PRNG): string {
     const chars = '0123456789abcdef';
-    let hash: string = '0x';
+    let hash = '';
     for (let i = 64; i > 0; --i) hash += chars[Math.floor(prng() * chars.length)];
     return hash;
 }

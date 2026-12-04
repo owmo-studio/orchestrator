@@ -2,7 +2,8 @@ import {continueAsNew, executeChild, proxyActivities} from '@temporalio/workflow
 import * as activities from '../activities';
 import {MAX_CHILD_FRAMES, MAX_SEQUENCE_SEEDS_PER_RUN, MAX_WORKFLOW_COMMAND_BATCH} from '../constants';
 import {EventScript} from '../event-scripts/run-pre-posts';
-import {ScriptConfig, Segment, Sequence} from '../interfaces';
+import {ScriptConfig, SeedFormat, Segment, Sequence} from '../interfaces';
+import {getExplorationSeeds} from './getExplorationSeeds';
 
 interface Params {
     uuid: string;
@@ -15,6 +16,7 @@ interface Params {
     seeds?: Array<string>;
     seedCount?: number;
     seedOffset?: number;
+    seedFormat?: SeedFormat;
     sequence: Sequence;
     subDirectory?: string;
     perSeedDirectory: boolean;
@@ -25,10 +27,6 @@ interface Params {
 }
 
 const {makeFsDirectory} = proxyActivities<typeof activities>({
-    startToCloseTimeout: '1 minute',
-});
-
-const {getArrayOfHashes} = proxyActivities<typeof activities>({
     startToCloseTimeout: '1 minute',
 });
 
@@ -77,15 +75,13 @@ export async function renderSequences(params: Params): Promise<void> {
     let seedsForThisRun: Array<string>;
     let remainingSeeds: Array<string> | undefined;
     let remainingSeedCount = 0;
+    let seedFormat = params.seedFormat;
 
     if (isExploration) {
         const count = Math.min(MAX_SEQUENCE_SEEDS_PER_RUN, params.seedCount ?? 0);
-        const {hashes} = await getArrayOfHashes({
-            uuid: params.uuid,
-            count,
-            offset: seedOffset,
-        });
-        seedsForThisRun = hashes;
+        const batch = await getExplorationSeeds(params, count);
+        seedsForThisRun = batch.hashes;
+        seedFormat = batch.seedFormat;
         remainingSeedCount = Math.max(0, (params.seedCount ?? 0) - count);
     } else {
         const allSeeds = params.seeds ?? [];
@@ -144,6 +140,7 @@ export async function renderSequences(params: Params): Promise<void> {
             seeds: undefined,
             seedCount: remainingSeedCount,
             seedOffset: seedOffset + seedsForThisRun.length,
+            seedFormat,
             skipWorkPre: true,
             outputDirectory,
             seedStartIndex: seedStartIndex + seedsForThisRun.length,

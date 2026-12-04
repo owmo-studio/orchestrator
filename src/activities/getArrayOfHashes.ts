@@ -2,15 +2,18 @@ import * as activity from '@temporalio/activity';
 import seedrandom from 'seedrandom';
 import {makeHashStringUsingPRNG} from '../common/helpers';
 import {logActivity} from '../common/logging';
+import type {SeedFormat} from '../interfaces';
 
 interface Params {
     uuid: string;
     count: number;
     offset?: number;
+    seedFormat?: SeedFormat;
 }
 
 interface Output {
     hashes: Array<string>;
+    seedFormat: SeedFormat;
 }
 
 export async function getArrayOfHashes(params: Params): Promise<Output> {
@@ -26,15 +29,18 @@ export async function getArrayOfHashes(params: Params): Promise<Output> {
 
     const offset = params.offset ?? 0;
     const prng = seedrandom(params.uuid);
-    const output: Output = {hashes: []};
+    // Activity tasks scheduled before Engine 1.0 carry no format, including retries.
+    const seedFormat = params.seedFormat ?? 'prefixed-hex';
+    const hashes: Array<string> = [];
 
     // Advance the deterministic PRNG to the requested starting position.
     for (let i = 0; i < offset; i++) {
         makeHashStringUsingPRNG(prng);
     }
 
+    const prefix = seedFormat === 'hex' ? '' : '0x';
     for (let i = 0; i < params.count; i++) {
-        output.hashes.push(makeHashStringUsingPRNG(prng));
+        hashes.push(prefix + makeHashStringUsingPRNG(prng));
     }
 
     logActivity({
@@ -42,8 +48,8 @@ export async function getArrayOfHashes(params: Params): Promise<Output> {
         type: 'info',
         label: 'getArrayOfHashes',
         status: 'COMPLETED',
-        data: {count: output.hashes.length, offset},
+        data: {count: hashes.length, offset},
     });
 
-    return output;
+    return {hashes, seedFormat};
 }

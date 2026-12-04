@@ -24,7 +24,7 @@
     },
     "dependencies": {
         "@inquirer/prompts": "^8.8.1",
-        "@owmo/engine": "^0.8.0",
+        "@owmo/engine": "1.0.0",
         "@temporalio/activity": "^1.27.0",
         "@temporalio/client": "^1.27.0",
         "@temporalio/worker": "^1.27.0",
