@@ -9,7 +9,7 @@ const {setImmediate: flush} = require('node:timers/promises');
 const {CancelledFailure, Context} = require('@temporalio/activity');
 const JSZip = require('jszip');
 const {RENDER_TIMEOUT_MS} = require('../src/constants');
-const {BrowserManager} = require('../src/managers/browser.manager');
+const {Chrome} = require('../src/capture/chrome');
 const {snapshotCanvasArchiveDownloads} = require('../src/activities/snapshotCanvasArchiveDownloads');
 
 const {makePng} = require('./helpers/png.cjs');
@@ -85,30 +85,20 @@ function fixture(t, onNavigate = () => {}) {
         run(inject, main.window);
         onNavigate(main.post);
     };
-    page.isClosed = () => state.closes > 0;
-    page.close = async () => {
-        state.closes++;
-        page.emit('close');
-    };
     client.send = async (method, options) => {
         assert.equal(method, 'Browser.setDownloadBehavior');
         state.downloadPath = options.downloadPath;
     };
-    client.detach = async () => {
-        state.detached++;
-    };
     browser.target = () => ({createCDPSession: async () => client});
     browser.newPage = async () => page;
-    browser.disconnect = async () => {
-        state.disconnected++;
+    t.mock.method(Chrome.prototype, 'launch', async () => browser);
+    const close = t.mock.method(Chrome.prototype, 'close', async () => {
+        state.closes++;
+        state.publishedBeforeClose = fs.readdirSync(outputRootPath).filter(name => !name.startsWith('.capture-'));
+        // Closing Chrome closes its page and connection too.
+        page.emit('close');
         browser.emit('disconnected');
-    };
-    t.mock.method(BrowserManager, 'getConnectedBrowser', async () => browser);
-    t.mock.method(BrowserManager, 'markCaptureEnd', async () => {
-        state.releases++;
-    });
-    const restart = t.mock.method(BrowserManager, 'requestRestart', async reason => {
-        state.restarts.push(reason);
+        return 'closed';
     });
     const start = overrides =>
         snapshotCanvasArchiveDownloads({
@@ -133,20 +123,15 @@ function fixture(t, onNavigate = () => {}) {
         fs.writeFileSync(path.join(state.downloadPath, guid), 'export-' + guid);
         client.emit('Browser.downloadProgress', {guid, state: 'completed'});
     }
-    function assertCleanup(restarts = []) {
-        assert.deepEqual(state.restarts, restarts);
+    function assertCleanup() {
         assert.equal(state.closes, 1);
-        assert.equal(state.detached, 1);
-        assert.equal(state.disconnected, 1);
-        assert.equal(state.releases, 1);
-        assert.equal(client.listenerCount('Browser.downloadProgress'), 0);
-        assert.equal(client.listenerCount('Browser.downloadWillBegin'), 0);
+        assert.ok(!fs.readdirSync(outputRootPath).some(name => name.startsWith('.capture-')), 'the capture folder is removed');
     }
     function assertNoOutput() {
         assert.deepEqual(fs.readdirSync(outputRootPath), []);
         assert.equal(state.captures, 0);
     }
-    return {start, tick, begin, complete, main, child, page, client, state, activity, restart, outputRootPath, assertCleanup, assertNoOutput};
+    return {start, tick, begin, complete, main, child, page, client, state, activity, close, outputRootPath, assertCleanup, assertNoOutput};
 }
 
 test('an immediate done captures the retained final canvas once, with no archive', async t => {
@@ -213,18 +198,17 @@ test('foreign, unrelated and malformed events leave the listener waiting for a v
     f.assertCleanup();
 });
 
-for (const [name, trigger, expected, restarts] of [
+for (const [name, trigger, expected] of [
     [
         'renderer error with caught run rejection',
         f => f.main.post({type: 'status', data: 'error', message: 'Target closed in artwork'}),
         /Target closed in artwork/,
-        [],
     ],
-    ['renderer cancellation', f => f.main.post({type: 'status', data: 'cancelled'}), /Renderer cancelled/, []],
-    ['page script failure', f => f.page.emit('pageerror', new Error('draw failed')), /Artwork page error: draw failed/, []],
-    ['page crash', f => f.page.emit('error', new Error('boom')), /Page crashed/, ['recoverable-browser-error']],
-    ['unexpected target close', f => f.page.emit('close'), /Target closed/, ['recoverable-browser-error']],
-    ['render deadline', f => f.tick(10000), /render-complete wait exceeded render timeout/, ['recoverable-browser-error']],
+    ['renderer cancellation', f => f.main.post({type: 'status', data: 'cancelled'}), /Renderer cancelled/],
+    ['page script failure', f => f.page.emit('pageerror', new Error('draw failed')), /Artwork page error: draw failed/],
+    ['page crash', f => f.page.emit('error', new Error('boom')), /Page crashed/],
+    ['unexpected target close', f => f.page.emit('close'), /Target closed/],
+    ['render deadline', f => f.tick(10000), /render-complete wait exceeded render timeout/],
 ]) {
     test(name + ' skips capture and publication', async t => {
         const f = fixture(t);
@@ -236,19 +220,12 @@ for (const [name, trigger, expected, restarts] of [
         f.main.post(done);
         await rejection;
         f.assertNoOutput();
-        f.assertCleanup(restarts);
+        f.assertCleanup();
     });
 }
 
-test('Temporal cancellation wins over a late done while a browser restart is pending', async t => {
+test('Temporal cancellation wins over a late done', async t => {
     const f = fixture(t);
-    let finishRestart;
-    f.restart.mock.mockImplementation(reason => {
-        f.state.restarts.push(reason);
-        return new Promise(resolve => {
-            finishRestart = resolve;
-        });
-    });
     const cancelled = new CancelledFailure('activity cancelled');
     const rejection = assert.rejects(f.start(), error => error === cancelled);
     await flush();
@@ -258,31 +235,36 @@ test('Temporal cancellation wins over a late done while a browser restart is pen
     f.main.post(done);
     await rejection;
     f.assertNoOutput();
-    f.assertCleanup(['activity-cancelled']);
-    finishRestart();
+    f.assertCleanup();
 });
 
-test('Temporal cancellation during final cleanup preserves the previous PNG and ZIP', async t => {
+test('a finished frame is published before Chrome closes, and kept when Chrome will not close', async t => {
     const f = fixture(t);
-    const existing = ['seed.002.png', 'seed.002.zip'];
-    for (const filename of existing) fs.writeFileSync(path.join(f.outputRootPath, filename), 'previous render');
-    const close = f.page.close;
-    f.page.close = async () => {
-        f.activity.abort(new CancelledFailure('activity cancelled'));
-        await close();
-    };
-    const rejection = assert.rejects(f.start(), CancelledFailure);
+    f.close.mock.mockImplementation(async () => {
+        f.state.closes++;
+        f.state.publishedBeforeClose = fs.readdirSync(f.outputRootPath).filter(name => !name.startsWith('.capture-'));
+        throw new Error('Process group 1 is still running after a force-stop');
+    });
+    const result = f.start();
     await flush();
-    f.begin();
-    f.complete();
     f.main.post(done);
     await flush();
     await f.tick(100);
-    await f.tick(1000);
-    await rejection;
-    for (const filename of existing) assert.equal(fs.readFileSync(path.join(f.outputRootPath, filename), 'utf8'), 'previous render');
-    assert.deepEqual(fs.readdirSync(f.outputRootPath).sort(), existing);
-    f.assertCleanup(['activity-cancelled']);
+    const {screenshot} = await result;
+    assert.deepEqual(f.state.publishedBeforeClose, ['seed.002.png']);
+    assert.deepEqual(fs.readFileSync(screenshot), finalCanvas);
+    f.assertCleanup();
+});
+
+test('trouble closing Chrome keeps the original renderer error', async t => {
+    const f = fixture(t, post => post({type: 'status', data: 'error', message: 'export failed'}));
+    f.close.mock.mockImplementation(async () => {
+        f.state.closes++;
+        throw new Error('Target closed');
+    });
+    await assert.rejects(f.start(), /export failed/);
+    f.assertNoOutput();
+    f.assertCleanup();
 });
 
 for (const [name, dataURL, expected] of [
@@ -334,18 +316,7 @@ test('download timeout after done skips capture and closes the page', async t =>
     await f.tick(8900);
     await rejection;
     f.assertNoOutput();
-    f.assertCleanup(['recoverable-browser-error']);
-});
-
-test('cleanup failure requests a restart and preserves the original renderer error', async t => {
-    const f = fixture(t, post => post({type: 'status', data: 'error', message: 'export failed'}));
-    f.page.close = async () => {
-        f.state.closes++;
-        throw new Error('Target closed');
-    };
-    await assert.rejects(f.start(), /export failed/);
-    f.assertNoOutput();
-    f.assertCleanup(['recoverable-browser-error']);
+    f.assertCleanup();
 });
 
 const HOUR = 60 * 60 * 1000;

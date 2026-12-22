@@ -101,7 +101,6 @@ export function assertDirectoryWritable(dirPath: string): void {
     }
 }
 
-// The render deadline may already have expired when cleanup starts.
 export async function closeWithTimeout(operation: Promise<void>, label: string, timeoutMs = 3000) {
     let timer: NodeJS.Timeout | undefined;
     try {
@@ -118,8 +117,4 @@ export async function closeWithTimeout(operation: Promise<void>, label: string, 
 
 export function delay(time: number) {
     return new Promise(resolve => setTimeout(resolve, time));
-}
-
-export function throwIfUndefined<T>(x: T | undefined): asserts x is T {
-    if (typeof x === 'undefined') throw new Error(`${x} is undefined!!`);
 }

@@ -44,7 +44,7 @@ export function parseProfile(name: string, profiles: unknown): Profile {
     if (JOB_TYPES.every(jobType => profile[jobType] === 0)) {
         throw new Error(`Worker profile "${name}" doesn't run any jobs. Set at least one job type above zero`);
     }
-    // Captures share one browser, and its download directory applies to the whole browser.
+    // Captures share one GPU, so a second one would mostly slow the first.
     if (profile.capture + profile.captureHeavy > 1) {
         throw new Error(
             `Worker profile "${name}" can run only one capture at a time, counting "capture" and "captureHeavy" together. Start another worker to run more`,

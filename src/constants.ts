@@ -17,10 +17,10 @@ export const MAX_CONTINUATION_CHUNK_SIZE = 500;
 export const MAX_SEQUENCE_SEEDS_PER_RUN = 100;
 export const MAX_CORE_ACTIVITIES = 5;
 
-// Browser Instances
-export const MAX_BROWSER_RSS_MB = 8192;
-export const MAX_BROWSER_RSS_GROWTH_MB = 1024;
-export const MAX_BROWSER_RSS_GROWTH_FACTOR = 1.8;
+// Lost Contact
+// How long a capture or script can go without contact before its machine counts as lost. A frame on a
+// crashed machine waits this long before another machine can take it.
+export const HEARTBEAT_TIMEOUT = '5 minutes';
 
 // Render Limits
 // One minute short of the capture activity's 24 hour startToCloseTimeout, so the capture reports its own timeout.
