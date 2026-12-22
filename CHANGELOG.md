@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Breaking changes
+
+- One `worker` command replaces `worker.render` and `worker.script`. Let running jobs finish, stop every old worker, and update every machine before starting new workers or submitting jobs. Jobs submitted to earlier versions won't resume.
+- Removed the `QUEUE` environment variable. Worker profiles now control which work a machine takes.
+
+### Features
+
+- Worker profiles in `worker.profiles.json` set how many captures, heavy captures and scripts a worker runs at once. Choose one with `--profile`.
+- Captures can be submitted as heavy. They wait for a worker that allows them and can render for up to 24 hours.
+
+### Fixes
+
+- New jobs no longer wait for the current capture to finish before their setup can run.
+
 ## 0.9.0 — 2026-12-04
 
 ### Features

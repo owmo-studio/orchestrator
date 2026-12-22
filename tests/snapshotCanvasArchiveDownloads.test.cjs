@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const {setImmediate: flush} = require('node:timers/promises');
 const {CancelledFailure, Context} = require('@temporalio/activity');
 const JSZip = require('jszip');
+const {RENDER_TIMEOUT_MS} = require('../src/constants');
 const {BrowserManager} = require('../src/managers/browser.manager');
 const {snapshotCanvasArchiveDownloads} = require('../src/activities/snapshotCanvasArchiveDownloads');
 
@@ -96,17 +97,19 @@ function fixture(t, onNavigate = () => {}) {
     const restart = t.mock.method(BrowserManager, 'requestRestart', async reason => {
         state.restarts.push(reason);
     });
-    const start = () =>
+    const start = overrides =>
         snapshotCanvasArchiveDownloads({
             url: main.window.origin,
             seed: 'seed',
             uuid: 'test',
+            captureType: 'capture',
             width: 640,
             height: 480,
             devicePixelRatio: 1,
             frame: {index: 2, fps: 24, padding: 3, isPadded: true},
             timeout: 10000,
             outputRootPath,
+            ...overrides,
         });
     const tick = async ms => {
         t.mock.timers.tick(ms);
@@ -306,3 +309,24 @@ test('cleanup failure requests a restart and preserves the original renderer err
     f.assertNoOutput();
     f.assertCleanup(['recoverable-browser-error']);
 });
+
+const HOUR = 60 * 60 * 1000;
+for (const [captureType, limit] of [
+    ['capture', 8 * HOUR],
+    ['captureHeavy', RENDER_TIMEOUT_MS],
+]) {
+    test(`${captureType} stops at its own render limit`, async t => {
+        const f = fixture(t);
+        const result = f.start({captureType, timeout: RENDER_TIMEOUT_MS});
+        let settled = false;
+        const rejection = assert.rejects(result, new RegExp(`exceeded render timeout of ${limit}ms`)).then(() => {
+            settled = true;
+        });
+        await flush();
+        await f.tick(limit - 1);
+        assert.equal(settled, false);
+        await f.tick(1);
+        await rejection;
+        f.assertNoOutput();
+    });
+}

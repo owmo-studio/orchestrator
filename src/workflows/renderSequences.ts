@@ -2,11 +2,12 @@ import {continueAsNew, executeChild, proxyActivities} from '@temporalio/workflow
 import * as activities from '../activities';
 import {MAX_CHILD_FRAMES, MAX_SEQUENCE_SEEDS_PER_RUN, MAX_WORKFLOW_COMMAND_BATCH} from '../constants';
 import {EventScript} from '../event-scripts/run-pre-posts';
-import {ScriptConfig, SeedFormat, Segment, Sequence} from '../interfaces';
+import {CaptureType, ScriptConfig, SeedFormat, Segment, Sequence} from '../interfaces';
 import {getExplorationSeeds} from './getExplorationSeeds';
 
 interface Params {
     uuid: string;
+    captureType: CaptureType;
     url: string;
     width: number;
     height: number;
@@ -114,6 +115,7 @@ export async function renderSequences(params: Params): Promise<void> {
                         args: [
                             {
                                 uuid: params.uuid,
+                                captureType: params.captureType,
                                 url: params.url,
                                 seed,
                                 width: params.width,

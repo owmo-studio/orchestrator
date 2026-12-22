@@ -6,10 +6,9 @@ import path from 'path';
 import seedrandom from 'seedrandom';
 import {v4 as uuidv4} from 'uuid';
 import {doesDirectoryExist, getDirectoryDateString, isValidURL, makeHashStringUsingPRNG} from '../common/helpers';
-import {DEV_TEMPORAL_ADDRESS} from '../constants';
+import {DEV_TEMPORAL_ADDRESS, RENDER_TIMEOUT_MS, TASK_QUEUE_CORE} from '../constants';
 import {isValidScriptConfig} from '../event-scripts/validate-config';
-import {ScriptConfig} from '../interfaces';
-import {QueueManager} from '../managers/queue.manager';
+import {CaptureType, ScriptConfig} from '../interfaces';
 import {exploreFrames, exploreSequences, renderFrames, renderSequences} from '../workflows';
 
 dotenv.config({quiet: true});
@@ -180,8 +179,7 @@ async function run() {
             default: 1,
         });
 
-        // 24 hours (minus 1 minute) to trigger before "startToCloseTimeout"
-        params['timeout'] = 24 * 60 * 60 * 1000 - 1000 * 60;
+        params['timeout'] = RENDER_TIMEOUT_MS;
 
         if (workflow === 'renderSequences' || workflow == 'exploreSequences') {
             const frameRange = await input({
@@ -247,8 +245,25 @@ async function run() {
         });
         params['scriptConfig'] = getConfig(configPath);
 
+        const captureType = await select<CaptureType>({
+            message: 'Where should captures run?',
+            choices: [
+                {
+                    name: 'ordinary',
+                    value: 'capture',
+                    description: 'Any worker whose profile allows "capture"',
+                },
+                {
+                    name: 'heavy',
+                    value: 'captureHeavy',
+                    description: 'Only workers whose profile allows "captureHeavy". Captures wait until one is running',
+                },
+            ],
+            default: 'capture',
+        });
+
         const ok = await confirm({
-            message: 'Confirm to submit:',
+            message: `Confirm to submit (${captureType === 'captureHeavy' ? 'heavy' : 'ordinary'} captures):`,
         });
 
         if (!ok) return;
@@ -259,6 +274,7 @@ async function run() {
                     args: [
                         {
                             uuid,
+                            captureType,
                             url: params.url,
                             seeds: params.seeds,
                             width: params.width,
@@ -270,8 +286,8 @@ async function run() {
                             scriptConfig: params.scriptConfig,
                         },
                     ],
-                    taskQueue: QueueManager.queue,
-                    workflowId: `${uuid}-${QueueManager.queue}`,
+                    taskQueue: TASK_QUEUE_CORE,
+                    workflowId: uuid,
                 });
                 break;
             case 'renderSequences':
@@ -279,6 +295,7 @@ async function run() {
                     args: [
                         {
                             uuid,
+                            captureType,
                             url: params.url,
                             seeds: params.seeds,
                             width: params.width,
@@ -296,8 +313,8 @@ async function run() {
                             scriptConfig: params.scriptConfig,
                         },
                     ],
-                    taskQueue: QueueManager.queue,
-                    workflowId: `${uuid}-${QueueManager.queue}`,
+                    taskQueue: TASK_QUEUE_CORE,
+                    workflowId: uuid,
                 });
                 break;
             case 'exploreFrames':
@@ -305,6 +322,7 @@ async function run() {
                     args: [
                         {
                             uuid,
+                            captureType,
                             url: params.url,
                             width: params.width,
                             height: params.height,
@@ -316,8 +334,8 @@ async function run() {
                             scriptConfig: params.scriptConfig,
                         },
                     ],
-                    taskQueue: QueueManager.queue,
-                    workflowId: `${uuid}-${QueueManager.queue}`,
+                    taskQueue: TASK_QUEUE_CORE,
+                    workflowId: uuid,
                 });
                 break;
             case 'exploreSequences':
@@ -325,6 +343,7 @@ async function run() {
                     args: [
                         {
                             uuid,
+                            captureType,
                             url: params.url,
                             width: params.width,
                             height: params.height,
@@ -342,8 +361,8 @@ async function run() {
                             scriptConfig: params.scriptConfig,
                         },
                     ],
-                    taskQueue: QueueManager.queue,
-                    workflowId: `${uuid}-${QueueManager.queue}`,
+                    taskQueue: TASK_QUEUE_CORE,
+                    workflowId: uuid,
                 });
         }
 

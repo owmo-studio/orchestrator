@@ -1,8 +1,11 @@
 export type Frame = number;
+export type CaptureType = 'capture' | 'captureHeavy';
+export type JobType = CaptureType | 'script';
 export type SeedFormat = 'hex' | 'prefixed-hex';
 
 export interface RenderFrame {
     uuid: string;
+    captureType: CaptureType;
     seed: string;
     url: string;
     width: number;

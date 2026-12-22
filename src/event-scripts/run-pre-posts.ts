@@ -1,12 +1,12 @@
 import {proxyActivities} from '@temporalio/workflow';
 import * as activities from '../activities';
-import {TASK_QUEUE_SCRIPT} from '../constants';
+import {JOB_TASK_QUEUES} from '../constants';
 import {ScriptConfig} from '../interfaces';
 
 const {executeScript} = proxyActivities<typeof activities>({
     startToCloseTimeout: '24 hours',
     heartbeatTimeout: '60 seconds',
-    taskQueue: TASK_QUEUE_SCRIPT,
+    taskQueue: JOB_TASK_QUEUES.script,
 });
 
 interface EventExecScriptParams {
