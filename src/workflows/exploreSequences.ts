@@ -1,8 +1,9 @@
 import {executeChild} from '@temporalio/workflow';
-import {ScriptConfig, Sequence} from '../interfaces';
+import {CaptureType, ScriptConfig, Sequence} from '../interfaces';
 
 interface Params {
     uuid: string;
+    captureType: CaptureType;
     url: string;
     width: number;
     height: number;

@@ -102,7 +102,7 @@ export async function snapshotCanvasArchiveDownloads(params: RenderFrame): Promi
     const frameSuffix = params.frame.isPadded ? `.${String(params.frame.index).padStart(params.frame.padding, '0')}` : '';
     const basename = path.join(params.outputRootPath, params.seed + frameSuffix);
     const started = Date.now();
-    const duration = Math.max(1000, Math.min(params.timeout, MAX_RENDER_DURATION_MS));
+    const duration = Math.max(1000, Math.min(params.timeout, MAX_RENDER_DURATION_MS[params.captureType]));
     let stage = 'connect';
     const timeoutError = () => new Error(`${stage} exceeded render timeout of ${duration}ms`);
     let rejectWait!: (err: Error) => void;

@@ -1,11 +1,12 @@
-import {continueAsNew, proxyActivities} from '@temporalio/workflow';
-import * as activities from '../activities';
+import {continueAsNew} from '@temporalio/workflow';
 import {MAX_CONTINUATION_CHUNK_SIZE, MAX_WORKFLOW_COMMAND_BATCH} from '../constants';
 import {EventScript} from '../event-scripts/run-pre-posts';
-import {ScriptConfig, Segment} from '../interfaces';
+import {CaptureType, ScriptConfig, Segment} from '../interfaces';
+import {captureFrame} from './captureFrame';
 
 interface Params {
     uuid: string;
+    captureType: CaptureType;
     url: string;
     width: number;
     height: number;
@@ -16,11 +17,6 @@ interface Params {
     segment: Segment;
     scriptConfig?: ScriptConfig;
 }
-
-const {snapshotCanvasArchiveDownloads} = proxyActivities<typeof activities>({
-    startToCloseTimeout: '24 hours',
-    heartbeatTimeout: '30 seconds',
-});
 
 export async function renderSegment(params: Params): Promise<void> {
     const scriptParams = {scriptConfig: params.scriptConfig, execPath: params.outputDirectory};
@@ -37,8 +33,9 @@ export async function renderSegment(params: Params): Promise<void> {
 
                 await EventScript.Frame.Pre({...scriptParams, args});
 
-                await snapshotCanvasArchiveDownloads({
+                await captureFrame({
                     uuid: params.uuid,
+                    captureType: params.captureType,
                     seed: params.seed,
                     url: params.url,
                     width: params.width,

@@ -2,11 +2,13 @@ import {continueAsNew, proxyActivities} from '@temporalio/workflow';
 import * as activities from '../activities';
 import {MAX_CONTINUATION_CHUNK_SIZE, MAX_WORKFLOW_COMMAND_BATCH} from '../constants';
 import {EventScript} from '../event-scripts/run-pre-posts';
-import {ScriptConfig, SeedFormat} from '../interfaces';
+import {CaptureType, ScriptConfig, SeedFormat} from '../interfaces';
+import {captureFrame} from './captureFrame';
 import {getExplorationSeeds} from './getExplorationSeeds';
 
 interface Params {
     uuid: string;
+    captureType: CaptureType;
     url: string;
     width: number;
     height: number;
@@ -25,11 +27,6 @@ interface Params {
 
 const {makeFsDirectory} = proxyActivities<typeof activities>({
     startToCloseTimeout: '1 minute',
-});
-
-const {snapshotCanvasArchiveDownloads} = proxyActivities<typeof activities>({
-    startToCloseTimeout: '24 hours',
-    heartbeatTimeout: '30 seconds',
 });
 
 export async function renderFrames(params: Params): Promise<void> {
@@ -78,8 +75,9 @@ export async function renderFrames(params: Params): Promise<void> {
 
                 await EventScript.Frame.Pre({...scriptParams, args});
 
-                await snapshotCanvasArchiveDownloads({
+                await captureFrame({
                     uuid: params.uuid,
+                    captureType: params.captureType,
                     seed,
                     url: params.url,
                     width: params.width,
