@@ -1,12 +1,15 @@
+import {Client} from '@temporalio/client';
 import {NativeConnection, Worker, WorkerOptions} from '@temporalio/worker';
 import * as dotenv from 'dotenv';
 import {parseArgs} from 'util';
-import {executeScript, getArrayOfHashes, makeFsDirectory, snapshotCanvasArchiveDownloads} from '../activities';
+import {executeScript, findClosedWorkflows, findOrphanedTasks, listOpenJobs, makeOutputDirectory, snapshotCanvasArchiveDownloads} from '../activities';
 import {delay} from '../common/helpers';
 import {createTerminalAutoClear, ignoreClosedTerminal, logProcessEvent} from '../common/logging';
 import {getTemporalAddress} from '../common/temporalAddress';
+import {VERSION} from '../common/version';
 import {JOB_TASK_QUEUES, MAX_CORE_ACTIVITIES, TASK_QUEUE_CORE} from '../constants';
 import type {JobType} from '../interfaces';
+import {ensureQueue, findJobsFromOtherVersions} from '../jobs/lookup';
 import {keepAwake} from './keepAwake';
 import {DEFAULT_PROFILE, loadProfile} from './profiles';
 import {listRunningTasks, setServerCheck, stopRunningTasks} from './runningTasks';
@@ -53,13 +56,17 @@ async function run() {
 
     setServerCheck(() => connection.withDeadline(Date.now() + SERVER_CHECK_TIMEOUT_MS, () => connection.workflowService.getSystemInfo({})));
 
+    const client = new Client({connection});
+    await refuseJobsFromOtherVersions(client);
+    await ensureQueue(client, {replaceOtherVersion: true});
+
     const workers = [
         // Every worker moves jobs along and sets them up, so these never wait behind a capture or script.
         await Worker.create({
             connection,
             taskQueue: TASK_QUEUE_CORE,
             workflowsPath: require.resolve('../workflows'),
-            activities: {getArrayOfHashes, makeFsDirectory},
+            activities: {findClosedWorkflows, findOrphanedTasks, listOpenJobs, makeOutputDirectory},
             maxConcurrentActivityTaskExecutions: MAX_CORE_ACTIVITIES,
             shutdownGraceTime: SHUTDOWN_GRACE_TIME,
         }),
@@ -101,6 +108,15 @@ async function run() {
     run.remove();
     await connection.close();
     logProcessEvent({event: 'worker.stopped'});
+}
+
+async function refuseJobsFromOtherVersions(client: Client) {
+    const jobs = await findJobsFromOtherVersions(client);
+    if (jobs.length === 0) return;
+    const list = jobs.map(({id, name, version}) => `  ${name} (${id}), from ${version}`).join('\n');
+    throw new Error(
+        `This is Orchestrator ${VERSION}, and these jobs from another version are still open:\n${list}\nFinish or cancel them with that version first`,
+    );
 }
 
 run().catch(err => {

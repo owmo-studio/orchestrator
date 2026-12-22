@@ -26,7 +26,15 @@ function fixture(t) {
 }
 
 for (const [name, work, check] of [
-    ['result', async () => 'finished', async result => assert.equal(await result, 'finished')],
+    [
+        'result',
+        async () => ({file: 'a.png'}),
+        async result => {
+            const {file, machine, startedAt, finishedAt} = await result;
+            assert.equal(file, 'a.png');
+            assert.ok(machine && startedAt <= finishedAt);
+        },
+    ],
     [
         'failure',
         async () => {

@@ -28,7 +28,7 @@ Profiles are in [`worker.profiles.json`](worker.profiles.json). Each one sets ho
 | `script`       | Pre/post scripts                                 |
 
 - Every worker also moves jobs along and sets them up, whatever its profile.
-- `npm run submit` asks where captures should run. Heavy captures wait until a worker that allows `captureHeavy` is running.
+- Heavy captures wait until a worker that allows `captureHeavy` is running.
 - Jobs with pre/post scripts need a worker that allows `script`.
 - A worker runs one capture at a time, counting `capture` and `captureHeavy` together. Start another worker to run more.
 - Each capture gets its own Chrome, which closes when the frame ends.
@@ -44,6 +44,43 @@ Profiles are in [`worker.profiles.json`](worker.profiles.json). Each one sets ho
 | A crash, or `kill -9`         | The next worker to start on that machine clears up after it |
 
 After a crash, or after losing contact with the server, a task waits up to 5 minutes before another worker takes it.
+
+## Jobs
+
+`npm run submit` asks for everything a job needs and adds it to the queue. `npm run jobs` shows and changes jobs. The start of a job's ID is enough.
+
+| Command                                | What it does                                                       |
+| -------------------------------------- | ------------------------------------------------------------------ |
+| `npm run jobs`                         | Lists open jobs in the order they run. Add `-- list --all` for all |
+| `npm run jobs -- view <job>`           | Shows one job, what needs attention and what is running            |
+| `npm run jobs -- tasks <job>`          | Lists its frames and scripts. Narrow it with `--state suspended`   |
+| `npm run jobs -- retry <job> [task …]` | Runs suspended tasks again. Every one, unless you name some        |
+| `npm run jobs -- skip <job> [task …]`  | Carries on without them. This is final                             |
+| `npm run jobs -- cancel <job>`         | Stops the job for good, and keeps the files it finished            |
+| `npm run jobs -- pause <job>`          | Finishes what has started and starts nothing more, until `resume`  |
+| `npm run jobs -- priority <job> high`  | Changes the priority to `high`, `normal` or `low`                  |
+
+Use `npm run jobs.prod` for the production server. For plain data in scripts, use `npm run -s jobs -- list --json`.
+
+### When something fails
+
+A frame or script that fails runs again, up to three times in total. It is then suspended with its last error, and the job needs attention. Everything that doesn't depend on it carries on. The job stays open until you retry or skip each suspended task, or cancel the job.
+
+Once 100 of a job's tasks are suspended, the job itself is probably at fault. It then starts nothing new until you retry or skip some.
+
+A machine that crashes or loses contact uses up a run. Stopping a worker doesn't.
+
+### What runs next
+
+Up to 10 tasks of each type (`capture`, `captureHeavy`, `script`) are handed to workers at a time, across all jobs. Each free spot goes to the job with the highest priority, then the one submitted first. A job hands out all of one sequence's frames before the next sequence starts. The limit is `POOL_SIZE` in [`constants.ts`](src/constants.ts).
+
+### In code
+
+[`Orchestrator`](src/jobs/orchestrator.ts) does everything these commands do, and is all they use. Its answers are plain data, described in [`types.ts`](src/jobs/types.ts).
+
+### Upgrading
+
+Finish or cancel every job, including those that need attention, then stop every worker and update every machine. A worker refuses to start while a job from another version is open, and names it.
 
 ## Temporal server
 

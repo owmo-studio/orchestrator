@@ -1,0 +1,230 @@
+import {Client, Connection, WorkflowNotFoundError, WorkflowUpdateFailedError, type WorkflowExecutionInfo} from '@temporalio/client';
+import {v4 as uuidv4} from 'uuid';
+import {getMachineFromIdentity} from '../common/identity';
+import {VERSION} from '../common/version';
+import {MAX_FRAMES, MAX_SEEDS, MAX_SEQUENCES, TASK_QUEUE_CORE} from '../constants';
+import type {JobInput} from '../workflows/job';
+import {compareRunOrder} from './allocator';
+import {describeWorkflow, ensureQueue} from './lookup';
+import {getDetails, getTasks, getTaskWorkflows, retryTasks, setPaused, setPriority, skipTasks} from './messages';
+import {JobPlan} from './plan';
+import type {JobDefinition, JobDetails, JobSummary, Priority, Task, TaskFilter, TaskPage} from './types';
+
+const WORKER_TIMEOUT_MS = 10_000;
+const NO_WORKER = 'No worker answered. Start one, then try again';
+const CHANGE_NOT_CONFIRMED = 'No worker answered, so this may still happen once one starts. Check the job before you try again';
+const STARTED = 2;
+
+type Progress = Pick<Task, 'state' | 'machine' | 'startedAt'>;
+
+// Everything you can do with jobs. The terminal commands use only this, and a UI can too.
+// Every answer is plain data from ./types.
+export class Orchestrator {
+    constructor(readonly client: Client) {}
+
+    static async connect(address: string): Promise<Orchestrator> {
+        const connection = await Connection.connect({address}).catch(err => {
+            throw new Error(`Could not reach the Temporal server at ${address}`, {cause: err});
+        });
+        return new Orchestrator(new Client({connection}));
+    }
+
+    async close(): Promise<void> {
+        await this.client.connection.close();
+    }
+
+    // Adds a job to the queue and returns its ID.
+    async submit(definition: JobDefinition, id: string = uuidv4()): Promise<string> {
+        assertWithinLimits(definition);
+        await ensureQueue(this.client);
+        const input: JobInput = {definition, version: VERSION};
+        await this.client.workflow.start('job', {
+            workflowId: id,
+            taskQueue: TASK_QUEUE_CORE,
+            args: [input],
+            memo: {version: VERSION, summary: summarizeNewJob(id, definition)},
+            workflowIdReusePolicy: 'REJECT_DUPLICATE',
+        });
+        return id;
+    }
+
+    // Open jobs in the order they run. Finished jobs follow, newest first, when asked for.
+    async listJobs({finished = false}: {finished?: boolean} = {}): Promise<Array<JobSummary>> {
+        const open: Array<JobSummary> = [];
+        const closed: Array<JobSummary> = [];
+        const status = finished ? `ExecutionStatus != 'ContinuedAsNew'` : `ExecutionStatus = 'Running'`;
+        for await (const workflow of this.client.workflow.list({query: `WorkflowType = 'job' AND ${status}`})) {
+            const summary = readSummary(workflow);
+            // The list can be a moment behind, so a job that says it has finished counts as closed.
+            if (summary) (summary.finishedAt ? closed : open).push(summary);
+        }
+        closed.sort((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''));
+        return [...open.sort(compareRunOrder), ...(finished ? closed : [])];
+    }
+
+    // Finds a job by its ID, or by the start of it.
+    async findJobId(idOrStart: string): Promise<string> {
+        const jobs = await this.listJobs({finished: true});
+        const matches = jobs.filter(({id}) => id === idOrStart || id.startsWith(idOrStart)).map(({id}) => id);
+        if (matches.includes(idOrStart)) return idOrStart;
+        if (matches.length === 1) return matches[0];
+        throw new Error(matches.length === 0 ? `There is no job ${idOrStart}` : `${matches.length} jobs start with ${idOrStart}. Use more of the ID`);
+    }
+
+    // A job that ended can be described without a worker, though a cancelled or failed one then has only its summary and definition.
+    async getJob(id: string): Promise<JobDetails> {
+        const workflow = await this.#describe(id);
+        const summary = readSummary(workflow);
+        if (workflow.status.name === 'COMPLETED') return (await this.client.workflow.getHandle(id).result()) as JobDetails;
+        const handle = this.client.workflow.getHandle(id);
+        let details: JobDetails;
+        try {
+            details = await this.#ask(() => handle.query(getDetails));
+        } catch (err) {
+            if (workflow.status.name === 'RUNNING' || !summary) throw err;
+            return {...summary, definition: await this.#readDefinition(id), sequences: [], suspended: [], active: [], skipped: []};
+        }
+        if (workflow.status.name !== 'RUNNING') return {...details, ...summary, active: []};
+        const progress = await this.#findRunning(id);
+        return {...details, active: details.active.map(task => ({...task, ...progress.get(task.id)}))};
+    }
+
+    // Tasks in the order they run. Needs a worker of the version that ran the job.
+    async listTasks(id: string, filter: TaskFilter = {}): Promise<TaskPage> {
+        const {status} = await this.#describe(id);
+        const progress = status.name === 'RUNNING' ? await this.#findRunning(id) : new Map<string, Progress>();
+        const page = await this.#ask(() => this.client.workflow.getHandle(id).query(getTasks, filter, [...progress.keys()]));
+        return {...page, tasks: page.tasks.map(task => (task.state === 'running' ? {...task, ...progress.get(task.id)} : task))};
+    }
+
+    // Gives suspended tasks three new runs. Leave out the task IDs for all of them.
+    async retry(id: string, taskIds?: Array<string>): Promise<Array<string>> {
+        return this.#change(id, () => this.client.workflow.getHandle(id).executeUpdate(retryTasks, {args: [taskIds ?? null]}));
+    }
+
+    // Accepts that suspended tasks have no output. This can't be undone.
+    async skip(id: string, taskIds?: Array<string>): Promise<Array<string>> {
+        return this.#change(id, () => this.client.workflow.getHandle(id).executeUpdate(skipTasks, {args: [taskIds ?? null]}));
+    }
+
+    // Stops a job for good, and keeps the files it finished.
+    async cancel(id: string): Promise<void> {
+        return this.#change(id, async () => {
+            await this.client.workflow.getHandle(id).cancel();
+        });
+    }
+
+    // Tasks that already have a spot in a pool finish.
+    async pause(id: string): Promise<void> {
+        return this.#change(id, () => this.client.workflow.getHandle(id).executeUpdate(setPaused, {args: [true]}));
+    }
+
+    async resume(id: string): Promise<void> {
+        return this.#change(id, () => this.client.workflow.getHandle(id).executeUpdate(setPaused, {args: [false]}));
+    }
+
+    // Affects every task that has no spot in a pool yet.
+    async setPriority(id: string, priority: Priority): Promise<void> {
+        return this.#change(id, () => this.client.workflow.getHandle(id).executeUpdate(setPriority, {args: [priority]}));
+    }
+
+    async #describe(id: string) {
+        const workflow = await describeWorkflow(this.client, id);
+        if (!workflow || workflow.type !== 'job') throw new Error(`There is no job ${id}`);
+        return workflow;
+    }
+
+    async #change<T>(id: string, operation: () => Promise<T>): Promise<T> {
+        const workflow = await this.#describe(id);
+        if (workflow.status.name !== 'RUNNING')
+            throw new Error(`This job has already ended (${readSummary(workflow)?.status ?? workflow.status.name.toLowerCase()})`);
+        try {
+            return await this.#ask(operation, CHANGE_NOT_CONFIRMED);
+        } catch (err) {
+            if (err instanceof WorkflowUpdateFailedError) throw new Error(err.cause?.message ?? err.message, {cause: err});
+            if (err instanceof WorkflowNotFoundError) throw new Error('This job has already ended', {cause: err});
+            throw err;
+        }
+    }
+
+    // A question to a job waits for a worker, so give up after a while.
+    async #ask<T>(operation: () => Promise<T>, noAnswer = NO_WORKER): Promise<T> {
+        let timer: NodeJS.Timeout | undefined;
+        const answer = operation();
+        // It can still fail after the time is up.
+        answer.catch(() => {});
+        try {
+            return await Promise.race([
+                answer,
+                new Promise<never>((_, reject) => {
+                    timer = setTimeout(() => reject(new Error(noAnswer)), WORKER_TIMEOUT_MS);
+                }),
+            ]);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    // Only the server knows which tasks a worker has picked up.
+    async #findRunning(id: string): Promise<Map<string, Progress>> {
+        const workflowIds = await this.#ask(() => this.client.workflow.getHandle(id).query(getTaskWorkflows));
+        const entries = await Promise.all(
+            Object.entries(workflowIds).map(async ([taskId, workflowId]) => [taskId, await this.#readProgress(workflowId)] as const),
+        );
+        return new Map(entries.filter((entry): entry is [string, Progress] => entry[1] !== undefined));
+    }
+
+    async #readProgress(workflowId: string): Promise<Progress | undefined> {
+        const activity = (await describeWorkflow(this.client, workflowId))?.raw.pendingActivities?.[0];
+        if (activity?.state !== STARTED) return undefined;
+        const seconds = activity.lastStartedTime?.seconds;
+        return {
+            state: 'running',
+            machine: activity.lastWorkerIdentity ? getMachineFromIdentity(activity.lastWorkerIdentity) : null,
+            startedAt: seconds ? new Date(Number(seconds) * 1000).toISOString() : null,
+        };
+    }
+
+    async #readDefinition(id: string): Promise<JobDefinition> {
+        const {events} = await this.client.workflow.getHandle(id).fetchHistory();
+        const payload = events?.[0]?.workflowExecutionStartedEventAttributes?.input?.payloads?.[0]?.data;
+        if (!payload) throw new Error(`Could not read the definition of job ${id}`);
+        return (JSON.parse(Buffer.from(payload).toString('utf-8')) as JobInput).definition;
+    }
+}
+
+function readSummary({status, memo, closeTime}: Pick<WorkflowExecutionInfo, 'status' | 'memo' | 'closeTime'>): JobSummary | undefined {
+    const summary = memo?.summary as JobSummary | undefined;
+    if (!summary || status.name === 'RUNNING' || summary.finishedAt) return summary;
+    // The job was ended from outside, so it couldn't write its last summary.
+    return {...summary, status: status.name === 'CANCELLED' ? 'cancelled' : 'failed', finishedAt: closeTime?.toISOString() ?? null};
+}
+
+function summarizeNewJob(id: string, definition: JobDefinition): JobSummary {
+    const plan = new JobPlan(definition);
+    return {
+        id,
+        name: definition.name,
+        status: 'waiting',
+        paused: false,
+        priority: definition.priority,
+        captureType: definition.captureType,
+        version: VERSION,
+        outputPath: definition.outputPath,
+        submittedAt: new Date().toISOString(),
+        finishedAt: null,
+        sequenceCount: definition.sequence ? plan.sequenceCount : 0,
+        frames: plan.countFrames(),
+        suspendedTasks: 0,
+    };
+}
+
+function assertWithinLimits(definition: JobDefinition): void {
+    const {seeds, sequence} = definition;
+    if (seeds.length > MAX_SEEDS) throw new Error(`A job can have up to ${MAX_SEEDS} seeds, not ${seeds.length}`);
+    if (new Set(seeds).size !== seeds.length) throw new Error('Each seed can be used only once in a job, because its files would overwrite each other');
+    if (!sequence) return;
+    if (seeds.length > MAX_SEQUENCES) throw new Error(`A job can have up to ${MAX_SEQUENCES} sequences, not ${seeds.length}`);
+    const frames = sequence.ranges.reduce((total, {start, end}) => total + end - start + 1, 0) * seeds.length;
+    if (frames > MAX_FRAMES) throw new Error(`A job can have up to ${MAX_FRAMES} frames, not ${frames}`);
+}

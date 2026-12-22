@@ -1,0 +1,442 @@
+const assert = require('node:assert/strict');
+const {after, before, describe, test} = require('node:test');
+const {ensureQueue, findJobsFromOtherVersions} = require('../src/jobs/lookup');
+const {defineJob} = require('./helpers/jobs.cjs');
+const {gate, openLab, startLabServer, waitFor, workerStopped} = require('./helpers/server.cjs');
+
+const script = name => ({path: `/scripts/${name}.sh`});
+const frames = (count, first = 1) => ({ranges: [{start: first, end: first + count - 1}], fps: 24, padding: 4, perSeedDirectory: false});
+
+// Each test gets its own namespace, so they share one server without sharing a queue.
+const tests = {};
+let server;
+
+// The ten tasks in a pool can start in any order, so jobs can overlap by that much and no more.
+function assertHandedOutBefore(seeds, first, second) {
+    const overlap = seeds.slice(seeds.indexOf(second)).filter(seed => seed === first).length;
+    assert.ok(overlap < 10, `${overlap} of ${first} ran after ${second} started`);
+}
+
+function serverTest(name, options, body) {
+    tests[`t${Object.keys(tests).length}`] = {name, options, body};
+}
+
+serverTest('a job runs its folders, scripts and frames in order', {}, async lab => {
+    const id = await lab.orchestrator.submit(
+        defineJob({
+            createOutputDirectory: true,
+            sequence: {...frames(3), perSeedDirectory: true},
+            scripts: {work: {pre: [script('w1')], post: [script('w2')]}, sequence: {post: [script('encode')]}, frame: {post: [script('f')]}},
+        }),
+    );
+    await lab.waitFor(id, job => job.status === 'done');
+    assert.deepEqual(lab.log.slice(0, 3), ['folder /out/job', '/scripts/w1.sh', 'folder /out/job/a']);
+    assert.deepEqual(lab.log.slice(-2), ['/scripts/encode.sh', '/scripts/w2.sh']);
+    assert.equal(lab.log.length, 11);
+    const job = await lab.orchestrator.getJob(id);
+    assert.deepEqual(job.frames, {total: 3, waiting: 0, active: 0, suspended: 0, skipped: 0, done: 3});
+    assert.ok(job.finishedAt);
+    const {tasks} = await lab.orchestrator.listTasks(id, {states: ['done']});
+    assert.equal(tasks.length, 11);
+    assert.ok(tasks.every(task => task.machine === 'fake' && task.runs === 1));
+    await waitFor(async () => (await lab.orchestrator.listJobs({finished: true}))[0]?.status === 'done', 'the finished job in the list');
+    assert.deepEqual(await lab.orchestrator.listJobs(), []);
+});
+
+serverTest('a frame that keeps failing is suspended after three runs, and only it runs again', {}, async lab => {
+    let isFixed = false;
+    lab.run = async id => {
+        if (id === 'a/2' && !isFixed) throw new Error('bad artwork');
+    };
+    const id = await lab.orchestrator.submit(defineJob({sequence: frames(20), scripts: {sequence: {post: [script('encode')]}}}));
+    await lab.waitFor(id, job => job.status === 'needs-attention');
+    await lab.waitFor(id, job => job.frames.done === 19);
+    const {suspended} = await lab.orchestrator.getJob(id);
+    assert.deepEqual(
+        suspended.map(({id: task, runs, error, state, outputPath}) => ({task, runs, error, state, outputPath})),
+        [{task: 's1-f2', runs: 3, error: 'bad artwork', state: 'suspended', outputPath: '/out/job/a.0002.png'}],
+    );
+    assert.equal(lab.log.filter(entry => entry === 'a/2').length, 3);
+    assert.ok(!lab.log.includes('/scripts/encode.sh'), 'the encode waits for the frame');
+    await assert.rejects(lab.orchestrator.retry(id, ['s1-f3']), /s1-f3 is done, not suspended/);
+
+    isFixed = true;
+    const countBefore = lab.log.length;
+    assert.deepEqual(await lab.orchestrator.retry(id), ['s1-f2']);
+    await lab.waitFor(id, job => job.status === 'done');
+    assert.deepEqual(lab.log.slice(countBefore), ['a/2', '/scripts/encode.sh']);
+    await assert.rejects(lab.orchestrator.retry(id), /already ended \(done\)/);
+});
+
+serverTest('a skipped frame lets the waiting work run, and stays listed as skipped', {}, async lab => {
+    lab.run = async id => {
+        if (id === 'a/2') throw new Error('bad artwork');
+    };
+    const id = await lab.orchestrator.submit(defineJob({scripts: {sequence: {post: [script('encode')]}}}));
+    await lab.waitFor(id, job => job.status === 'needs-attention' && job.frames.done === 2);
+    assert.deepEqual(await lab.orchestrator.skip(id, ['s1-f2']), ['s1-f2']);
+    await lab.waitFor(id, job => job.status === 'done');
+    assert.equal(lab.log.at(-1), '/scripts/encode.sh');
+    const job = await lab.orchestrator.getJob(id);
+    assert.equal(job.frames.skipped, 1);
+    assert.deepEqual(
+        job.skipped.map(({id: task, state}) => ({task, state})),
+        [{task: 's1-f2', state: 'skipped'}],
+    );
+});
+
+serverTest('a skipped frame cannot be retried while its job is still open', {}, async lab => {
+    lab.run = async id => {
+        if (id === 'a/1' || id === 'a/2') throw new Error('bad artwork');
+    };
+    const id = await lab.orchestrator.submit(defineJob());
+    await lab.waitFor(id, job => job.suspendedTasks === 2);
+    await lab.orchestrator.skip(id, ['s1-f1']);
+    await assert.rejects(lab.orchestrator.retry(id, ['s1-f1']), /s1-f1 is skipped, not suspended/);
+    assert.equal((await lab.orchestrator.getJob(id)).status, 'needs-attention');
+});
+
+serverTest('a failing script is suspended, and runs again without rendering frames again', {}, async lab => {
+    let isFixed = false;
+    lab.run = async id => {
+        if (id.endsWith('encode.sh') && !isFixed) throw new Error('no encoder');
+    };
+    const id = await lab.orchestrator.submit(defineJob({scripts: {sequence: {post: [script('encode')]}}}));
+    await lab.waitFor(id, job => job.status === 'needs-attention');
+    const {suspended} = await lab.orchestrator.getJob(id);
+    assert.deepEqual([suspended[0].id, suspended[0].error, suspended[0].label], ['s1-post-1', 'no encoder', 'post script encode.sh']);
+    isFixed = true;
+    await lab.orchestrator.retry(id, ['s1-post-1']);
+    await lab.waitFor(id, job => job.status === 'done');
+    assert.equal(lab.log.filter(entry => entry.startsWith('a/')).length, 3);
+});
+
+serverTest('stopping a worker does not use up a run', {}, async lab => {
+    let runs = 0;
+    lab.run = async () => {
+        runs++;
+        if (runs <= 5) throw workerStopped();
+        if (runs <= 7) throw new Error('blip');
+    };
+    const id = await lab.orchestrator.submit(defineJob({sequence: frames(1)}));
+    await lab.waitFor(id, job => job.status === 'done');
+    assert.equal(runs, 8);
+    assert.equal((await lab.orchestrator.listTasks(id)).tasks[0].runs, 3);
+});
+
+serverTest('jobs run in the order submitted, and an urgent one waits for no more than the pool', {workers: {capture: 1}}, async lab => {
+    const hold = gate();
+    lab.run = () => hold.opened;
+    const submit = (seed, priority) => lab.orchestrator.submit(defineJob({name: seed, seeds: [seed], priority, sequence: frames(30)}));
+    const older = await submit('older', 'normal');
+    await lab.waitFor(older, job => job.active.length === 10);
+    await submit('newer', 'normal');
+    await submit('low', 'low');
+    const urgent = await submit('urgent', 'high');
+    await waitFor(async () => (await lab.orchestrator.listJobs()).length === 4, 'every job in the list');
+    assert.deepEqual(
+        (await lab.orchestrator.listJobs()).map(({name}) => name),
+        ['urgent', 'older', 'newer', 'low'],
+    );
+    assert.equal((await lab.orchestrator.getJob(urgent)).status, 'waiting');
+    hold.open();
+    await waitFor(async () => lab.log.length === 120, 'every frame');
+    const seeds = lab.log.map(entry => entry.split('/')[0]);
+    assert.ok(seeds.indexOf('urgent') <= 10, `urgent started after ${seeds.indexOf('urgent')} frames`);
+    assertHandedOutBefore(seeds, 'older', 'newer');
+    assertHandedOutBefore(seeds, 'newer', 'low');
+});
+
+serverTest('a job of many short sequences keeps its place in the order', {workers: {capture: 10}}, async lab => {
+    const hold = gate();
+    lab.run = () => hold.opened;
+    const low = await lab.orchestrator.submit(defineJob({seeds: ['low'], priority: 'low', sequence: frames(30)}));
+    await lab.waitFor(low, job => job.active.length === 10);
+    await lab.orchestrator.submit(defineJob({seeds: Array.from({length: 30}, (_, i) => `high${i}`), priority: 'high', sequence: frames(1)}));
+    hold.open();
+    await waitFor(async () => lab.log.length === 60, 'every frame');
+    const order = lab.log.map(entry => entry.startsWith('high'));
+    assert.ok(order.indexOf(true) <= 10);
+    const overtook = order.slice(order.indexOf(true), order.lastIndexOf(true)).filter(isHigh => !isHigh).length;
+    assert.ok(overtook < 5, `${overtook} low frames ran before the last high one`);
+});
+
+serverTest('a cancel that arrives while tasks are starting still ends the job as cancelled', {workers: {capture: 10, captureHeavy: 10}}, async lab => {
+    lab.run = () => new Promise(resolve => setTimeout(resolve, 20));
+    const statuses = [];
+    // Each kind of capture has its own pool, so the two can take turns side by side.
+    await Promise.all(
+        ['capture', 'captureHeavy'].map(async captureType => {
+            for (let i = 0; i < 10; i++) {
+                const id = await lab.orchestrator.submit(defineJob({captureType, seeds: [captureType], sequence: frames(300)}));
+                await new Promise(resolve => setTimeout(resolve, 150 + 37 * i));
+                await lab.orchestrator.cancel(id);
+                await lab.waitFor(id, job => job.finishedAt !== null, 60_000);
+                statuses.push((await lab.orchestrator.getJob(id)).status);
+            }
+        }),
+    );
+    assert.deepEqual(new Set(statuses), new Set(['cancelled']));
+});
+
+serverTest('naming a task twice skips it once', {}, async lab => {
+    lab.run = async id => {
+        if (id.endsWith('one.sh')) throw new Error('broken');
+    };
+    const id = await lab.orchestrator.submit(defineJob({sequence: frames(1), scripts: {sequence: {post: [script('one'), script('two')]}}}));
+    await lab.waitFor(id, job => job.suspendedTasks === 1);
+    assert.deepEqual(await lab.orchestrator.skip(id, ['s1-post-1', 's1-post-1']), ['s1-post-1']);
+    await lab.waitFor(id, job => job.status === 'done');
+    assert.equal(lab.log.at(-1), script('two').path);
+});
+
+serverTest('a job can change priority while it waits', {workers: {capture: 1}}, async lab => {
+    const hold = gate();
+    lab.run = () => hold.opened;
+    const submit = seed => lab.orchestrator.submit(defineJob({name: seed, seeds: [seed], sequence: frames(15)}));
+    const first = await submit('first');
+    await lab.waitFor(first, job => job.active.length === 10);
+    await submit('second');
+    const third = await submit('third');
+    await lab.orchestrator.setPriority(third, 'high');
+    hold.open();
+    await waitFor(async () => lab.log.length === 45, 'every frame');
+    const seeds = lab.log.map(entry => entry.split('/')[0]);
+    assert.ok(seeds.lastIndexOf('third') < seeds.lastIndexOf('first'));
+    assertHandedOutBefore(seeds, 'third', 'second');
+});
+
+serverTest('a paused job finishes what it started and nothing more, until it is resumed', {workers: {capture: 2}}, async lab => {
+    const hold = gate();
+    lab.run = () => hold.opened;
+    const id = await lab.orchestrator.submit(defineJob({sequence: frames(30)}));
+    await lab.waitFor(id, job => job.active.length === 10);
+    await lab.orchestrator.pause(id);
+    hold.open();
+    await lab.waitFor(id, job => job.frames.done === 10 && job.status === 'paused');
+    // Another job gets the spots the paused one doesn't want.
+    const other = await lab.orchestrator.submit(defineJob({seeds: ['b']}));
+    await lab.waitFor(other, job => job.status === 'done');
+    assert.equal(lab.log.filter(entry => entry.startsWith('a/')).length, 10);
+    await lab.orchestrator.resume(id);
+    await lab.waitFor(id, job => job.status === 'done');
+    assert.equal(new Set(lab.log).size, 33);
+});
+
+serverTest('cancelling a job stops its running work and gives back its spots', {workers: {capture: 2}}, async lab => {
+    let stopped = 0;
+    let runs = 0;
+    lab.run = async (id, _, context) => {
+        if (!id.startsWith('a/') || ++runs === 1) return;
+        await context.cancelled.catch(err => {
+            stopped++;
+            throw err;
+        });
+    };
+    const id = await lab.orchestrator.submit(defineJob({sequence: frames(30)}));
+    await lab.waitFor(id, job => job.frames.done === 1 && job.active.filter(task => task.state === 'running').length === 2);
+    const active = (await lab.orchestrator.getJob(id)).active.find(task => task.state === 'running');
+    const running = await lab.orchestrator.listTasks(id, {states: ['running']});
+    assert.equal(running.total, 2);
+    assert.ok(running.tasks.every(task => task.machine && task.startedAt));
+    assert.ok(active.machine);
+    assert.ok(active.startedAt);
+    const other = await lab.orchestrator.submit(defineJob({seeds: ['b'], sequence: frames(12)}));
+    await lab.orchestrator.cancel(id);
+    await lab.waitFor(id, job => job.status === 'cancelled');
+    // A queued frame can start on the machine a stopped one leaves, before its own cancel arrives.
+    assert.ok(stopped >= 2);
+    assert.equal(stopped, runs - 1, 'every frame that started was stopped');
+    const job = await lab.orchestrator.getJob(id);
+    assert.equal(job.frames.done, 1);
+    assert.equal(job.active.length, 0);
+    assert.equal(job.definition.name, 'test');
+    await lab.waitFor(other, job => job.status === 'done');
+    await assert.rejects(lab.orchestrator.cancel(id), /already ended \(cancelled\)/);
+});
+
+serverTest('a job that is terminated gives back its spots, and its work stops', {workers: {capture: 2}, lostWorkCheckInterval: 1000}, async lab => {
+    let stopped = 0;
+    lab.run = async (id, _, context) => {
+        if (!id.startsWith('a/')) return;
+        await context.cancelled.catch(err => {
+            stopped++;
+            throw err;
+        });
+    };
+    const id = await lab.orchestrator.submit(defineJob({sequence: frames(30)}));
+    await lab.waitFor(id, job => job.active.filter(task => task.state === 'running').length === 2);
+    await lab.client.workflow.getHandle(id).terminate();
+    const other = await lab.orchestrator.submit(defineJob({seeds: ['b'], sequence: frames(12)}));
+    await lab.waitFor(other, job => job.status === 'done');
+    await waitFor(async () => lab.running === 0, 'the work to stop');
+    assert.ok(stopped >= 2);
+    assert.equal((await lab.orchestrator.getJob(id)).status, 'failed');
+});
+
+serverTest('a task whose job ended before it could be reported is stopped', {workers: {capture: 1}, lostWorkCheckInterval: 1000}, async lab => {
+    const known = await lab.orchestrator.submit(defineJob());
+    await lab.waitFor(known, job => job.status === 'done');
+    // Stands in for a task that the queue never heard about. It waits for a heavy worker, and there is none.
+    await lab.client.workflow.start('task', {
+        workflowId: `${known}/unknown`,
+        taskQueue: 'core',
+        args: [
+            {
+                jobId: known,
+                id: 'unknown',
+                start: 1,
+                priorityKey: 3,
+                work: {kind: 'capture', params: {captureType: 'captureHeavy', seed: 'x', frame: {index: 1}}},
+            },
+        ],
+        memo: {job: known},
+    });
+    const terminated = await lab.orchestrator.submit(defineJob({seeds: ['b'], sequence: frames(30)}));
+    await lab.waitFor(terminated, job => job.frames.done > 0);
+    await lab.client.workflow.getHandle(terminated).terminate();
+    await waitFor(
+        async () => (await lab.client.workflow.getHandle(`${known}/unknown`).describe()).status.name === 'CANCELLED',
+        'the unknown task to be stopped',
+    );
+});
+
+serverTest('a task that is terminated is suspended, and can be retried', {lostWorkCheckInterval: 1000}, async lab => {
+    const hold = gate();
+    lab.run = async id => {
+        if (id === 'a/2') await hold.opened;
+    };
+    const id = await lab.orchestrator.submit(defineJob());
+    await lab.waitFor(id, job => job.frames.done === 2 && job.active[0]?.state === 'running');
+    await lab.client.workflow.getHandle(`${id}/s1-f2`).terminate();
+    await lab.waitFor(id, job => job.status === 'needs-attention');
+    assert.match((await lab.orchestrator.getJob(id)).suspended[0].error, /ended outside the Orchestrator/);
+    hold.open();
+    await lab.orchestrator.retry(id);
+    await lab.waitFor(id, job => job.status === 'done');
+});
+
+serverTest('a full heavy pool without a heavy worker does not delay other work', {workers: {capture: 2, script: 2}}, async lab => {
+    const heavy = await lab.orchestrator.submit(defineJob({captureType: 'captureHeavy', priority: 'high', sequence: frames(40)}));
+    await lab.waitFor(heavy, job => job.active.length === 10);
+    const ordinary = await lab.orchestrator.submit(defineJob({seeds: ['b'], sequence: frames(12), scripts: {work: {post: [script('encode')]}}}));
+    await lab.waitFor(ordinary, job => job.status === 'done');
+    assert.equal((await lab.orchestrator.getJob(heavy)).frames.done, 0);
+});
+
+serverTest('one stuck frame does not leave the other workers idle', {workers: {capture: 2}}, async lab => {
+    const hold = gate();
+    lab.run = async id => {
+        if (id === 'a/1') await hold.opened;
+    };
+    const id = await lab.orchestrator.submit(defineJob({seeds: ['a', 'b', 'c'], sequence: frames(15)}));
+    await lab.waitFor(id, job => job.frames.done === 44);
+    hold.open();
+    await lab.waitFor(id, job => job.status === 'done');
+});
+
+serverTest('a job and its order survive the workers restarting', {workers: {capture: 2}}, async lab => {
+    const first = await lab.orchestrator.submit(defineJob({sequence: frames(60)}));
+    const second = await lab.orchestrator.submit(defineJob({seeds: ['b'], sequence: frames(20)}));
+    await lab.waitFor(first, job => job.frames.done >= 15);
+    await lab.stopWorkers();
+    assert.equal((await lab.orchestrator.listJobs()).length, 2);
+    await lab.startWorkers();
+    await lab.waitFor(second, job => job.status === 'done');
+    assert.equal((await lab.orchestrator.getJob(first)).status, 'done');
+    assert.equal(lab.log.length, 80);
+    assert.equal(new Set(lab.log).size, 80);
+});
+
+serverTest('a new queue picks up the jobs that are already open', {workers: {capture: 1}}, async lab => {
+    const hold = gate();
+    lab.run = () => hold.opened;
+    const id = await lab.orchestrator.submit(defineJob({sequence: frames(25)}));
+    await lab.waitFor(id, job => job.active.length === 10);
+    // This one holds no spot, so it has nothing to tell a new queue unless it's asked.
+    const waiting = await lab.orchestrator.submit(defineJob({seeds: ['b']}));
+    await lab.waitFor(waiting, job => job.status === 'waiting');
+    // Let the old queue hear from it first, because a message that fails is sent again.
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    await lab.client.workflow.getHandle('orchestrator-queue').terminate();
+    await ensureQueue(lab.client);
+    hold.open();
+    await lab.waitFor(id, job => job.status === 'done');
+    await lab.waitFor(waiting, job => job.status === 'done');
+    assert.equal(new Set(lab.log).size, 28);
+    assert.equal(lab.log.length, 28);
+});
+
+serverTest('a long job continues in new runs, and each frame still runs once', {workers: {capture: 20, script: 1}}, async lab => {
+    const id = await lab.orchestrator.submit(defineJob({seeds: ['a', 'b'], sequence: frames(75), scripts: {sequence: {post: [script('encode')]}}}));
+    await lab.waitFor(id, job => job.status === 'done', 90_000);
+    assert.equal(lab.log.length, 152);
+    assert.equal(new Set(lab.log.filter(entry => entry !== '/scripts/encode.sh')).size, 150);
+    assert.ok(lab.mostRunning <= 11, `${lab.mostRunning} ran at once`);
+    for (const workflow of [id, 'orchestrator-queue']) {
+        const {raw} = await lab.client.workflow.getHandle(workflow).describe();
+        assert.notEqual(raw.workflowExecutionInfo.firstRunId, raw.workflowExecutionInfo.execution.runId, `${workflow} continued in a new run`);
+    }
+    // The queue still knows its version, so it isn't replaced by mistake.
+    await ensureQueue(lab.client);
+});
+
+serverTest('a job from another version is found and named', {workers: {}}, async lab => {
+    const id = await lab.orchestrator.submit(defineJob({name: 'current'}));
+    await waitFor(async () => (await lab.orchestrator.listJobs()).length === 1, 'the current job');
+    assert.deepEqual(await findJobsFromOtherVersions(lab.client), []);
+    await lab.client.workflow.start('job', {
+        workflowId: 'old',
+        taskQueue: 'nobody',
+        args: [{}],
+        memo: {version: '0.1.0', summary: {id: 'old', name: 'poster'}},
+    });
+    await lab.client.workflow.start('renderFrames', {workflowId: 'older', taskQueue: 'nobody', args: [{}]});
+    await waitFor(async () => (await findJobsFromOtherVersions(lab.client)).length === 2, 'both old jobs');
+    const found = await findJobsFromOtherVersions(lab.client);
+    assert.deepEqual(
+        found.sort((a, b) => a.id.localeCompare(b.id)),
+        [
+            {id: 'old', name: 'poster', version: '0.1.0'},
+            {id: 'older', name: 'renderFrames', version: 'an earlier version'},
+        ],
+    );
+    await lab.orchestrator.cancel(id);
+});
+
+serverTest('submitting to a queue of another version is refused, and a worker replaces it', {workers: {}}, async lab => {
+    await lab.client.workflow.getHandle('orchestrator-queue').terminate();
+    await lab.client.workflow.start('queue', {workflowId: 'orchestrator-queue', taskQueue: 'nobody', args: [{}], memo: {version: '0.1.0'}});
+    await assert.rejects(lab.orchestrator.submit(defineJob()), /The workers run Orchestrator 0\.1\.0/);
+    await ensureQueue(lab.client, {replaceOtherVersion: true});
+    const id = await lab.orchestrator.submit(defineJob());
+    await lab.waitFor(id, job => job.active.length === 3);
+    await lab.orchestrator.cancel(id);
+});
+
+serverTest('a job with nobody to answer says so', {workers: {}}, async lab => {
+    const id = await lab.orchestrator.submit(defineJob({name: 'waiting'}));
+    await lab.stopWorkers();
+    await waitFor(async () => (await lab.orchestrator.listJobs())[0]?.name === 'waiting', 'the job in the list');
+    await assert.rejects(lab.orchestrator.pause(id), /No worker answered|There is no|no poller/i);
+    await lab.client.workflow.getHandle(id).terminate();
+    const job = await lab.orchestrator.getJob(id);
+    assert.deepEqual([job.status, job.definition.name, job.frames.total], ['failed', 'waiting', 3]);
+});
+
+describe('jobs on a temporary Temporal server', {concurrency: 8}, () => {
+    before(async () => {
+        server = await startLabServer(Object.keys(tests));
+    });
+    after(() => server?.stop());
+    for (const [namespace, {name, options, body}] of Object.entries(tests)) {
+        test(name, {timeout: 120_000}, async () => {
+            const lab = await openLab(server, namespace, options);
+            try {
+                await body(lab);
+            } finally {
+                await lab.close();
+            }
+        });
+    }
+});

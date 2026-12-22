@@ -1,8 +1,8 @@
 import {ApplicationFailure, Context} from '@temporalio/activity';
 import {delay} from '../common/helpers';
-
-// Marks a task that ended only because its worker was stopped.
-export const WORKER_STOPPED = 'WorkerStopped';
+import {getMachineName} from '../common/machine';
+import {WORKER_STOPPED} from '../constants';
+import type {TaskResult} from '../jobs/types';
 
 const SERVER_CHECK_INTERVAL_MS = 5000;
 
@@ -20,7 +20,6 @@ export function stopRunningTasks(): void {
         ApplicationFailure.create({
             type: WORKER_STOPPED,
             message: 'The worker was stopped before this task finished',
-            nextRetryDelay: '100ms',
         }),
     );
 }
@@ -48,13 +47,16 @@ async function waitForServer(task: {label: string}, signal: AbortSignal): Promis
 }
 
 // Runs an activity's work with a signal that covers both Temporal cancelling it and this worker being stopped.
-export async function runTask<T>(label: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+// The result also says where and when it ran.
+export async function runTask<T extends object | void>(label: string, work: (signal: AbortSignal) => Promise<T>): Promise<T & TaskResult> {
     const signal = AbortSignal.any([Context.current().cancellationSignal, stopNow.signal]);
     signal.throwIfAborted();
     const task = {label};
     running.add(task);
+    const startedAt = Date.now();
     try {
-        return await work(signal);
+        const result = await work(signal);
+        return {...result, machine: getMachineName(), startedAt, finishedAt: Date.now()};
     } finally {
         await waitForServer(task, signal);
         running.delete(task);

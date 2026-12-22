@@ -9,6 +9,8 @@
         "server:stop": "bash server/scripts/server.sh stop",
         "server:backup": "bash server/scripts/server.sh backup",
         "server:restore": "bash server/scripts/server.sh restore",
+        "jobs": "ts-node src/clients/jobs.cli.ts",
+        "jobs.prod": "NODE_ENV=production ts-node src/clients/jobs.cli.ts",
         "worker": "ts-node src/workers/worker.ts",
         "worker.prod": "NODE_ENV=production ts-node src/workers/worker.ts",
         "submit.prod": "NODE_ENV=production ts-node src/clients/submit.cli.ts",

@@ -1,0 +1,140 @@
+// Plain data that describes jobs. The terminal commands use it now, and a UI can use the same shapes.
+import type {CaptureType, FrameRange, ScriptConfig} from '../interfaces';
+
+export const PRIORITIES = ['high', 'normal', 'low'] as const;
+export type Priority = (typeof PRIORITIES)[number];
+
+export interface JobDefinition {
+    name: string;
+    priority: Priority;
+    // Which pool the frames go in.
+    captureType: CaptureType;
+    // Folder everything is written to. The job creates its last part, so the rest must exist.
+    outputPath: string;
+    createOutputDirectory: boolean;
+    // One sequence per seed, or one still frame per seed when there is no `sequence`.
+    seeds: Array<string>;
+    sequence?: {
+        ranges: Array<FrameRange>;
+        fps: number;
+        padding: number;
+        perSeedDirectory: boolean;
+    };
+    width: number;
+    height: number;
+    // Render time allowed for each frame, in milliseconds.
+    frameTimeLimit: number;
+    renderer: {
+        type: 'browser';
+        url: string;
+        devicePixelRatio: number;
+    };
+    scripts?: ScriptConfig;
+}
+
+// Each pool holds a limited number of tasks across all jobs.
+export const POOLS = ['capture', 'captureHeavy', 'script', 'setup'] as const;
+export type Pool = (typeof POOLS)[number];
+
+export type TaskKind = 'setup' | 'script' | 'capture';
+
+// waiting: needs earlier work, or a spot in its pool. queued: has a spot, and waits for a worker.
+export const TASK_STATES = ['waiting', 'queued', 'running', 'suspended', 'skipped', 'done'] as const;
+export type TaskState = (typeof TASK_STATES)[number];
+
+export interface Task {
+    // Names the task within its job, such as "s2-f57" for frame 57 of the second sequence.
+    id: string;
+    kind: TaskKind;
+    label: string;
+    // Position of the sequence, from 1. Null for the job's own tasks and for still frames.
+    sequence: number | null;
+    // The frame's number in its sequence, or the still's position from 1. Null for other tasks.
+    frame: number | null;
+    seed: string | null;
+    state: TaskState;
+    // Runs used since the task started or was last retried.
+    runs: number;
+    // From the latest failed run, and kept while the task runs again.
+    error: string | null;
+    // Where the task runs, or last ran. Null until known, and kept for the job's most recent tasks only.
+    machine: string | null;
+    startedAt: string | null;
+    // For a suspended task, when its last run failed.
+    finishedAt: string | null;
+    outputPath: string | null;
+}
+
+export interface FrameCounts {
+    total: number;
+    waiting: number;
+    active: number;
+    suspended: number;
+    skipped: number;
+    done: number;
+}
+
+// needs-attention: at least one task is suspended. Other work in the job may still be running.
+// waiting: nothing in the job has a spot in a pool.
+export type JobStatus = 'waiting' | 'running' | 'paused' | 'needs-attention' | 'cancelling' | 'done' | 'cancelled' | 'failed';
+
+export interface JobSummary {
+    id: string;
+    name: string;
+    status: JobStatus;
+    paused: boolean;
+    priority: Priority;
+    captureType: CaptureType;
+    // The Orchestrator version that submitted the job.
+    version: string;
+    outputPath: string;
+    submittedAt: string;
+    finishedAt: string | null;
+    sequenceCount: number;
+    frames: FrameCounts;
+    suspendedTasks: number;
+}
+
+export interface SequenceSummary {
+    // Null for the group that holds a job's still frames.
+    sequence: number | null;
+    seed: string | null;
+    outputPath: string;
+    status: 'waiting' | 'running' | 'needs-attention' | 'done';
+    frames: FrameCounts;
+}
+
+export interface JobDetails extends JobSummary {
+    definition: JobDefinition;
+    sequences: Array<SequenceSummary>;
+    // Everything that needs a decision, and everything that has a spot in a pool.
+    suspended: Array<Task>;
+    active: Array<Task>;
+    skipped: Array<Task>;
+}
+
+export interface TaskFilter {
+    states?: Array<TaskState>;
+    sequence?: number;
+    offset?: number;
+    limit?: number;
+}
+
+export interface TaskPage {
+    tasks: Array<Task>;
+    // How many tasks match the filter, before `offset` and `limit`.
+    total: number;
+}
+
+// What a finished run reports about itself.
+export interface TaskResult {
+    machine: string;
+    startedAt: number;
+    finishedAt: number;
+}
+
+export interface TaskFailure {
+    message: string;
+    machine: string | null;
+    failedAt: number;
+}
