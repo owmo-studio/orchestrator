@@ -4,7 +4,8 @@ import {parseArgs} from 'util';
 import {executeScript, getArrayOfHashes, makeFsDirectory, snapshotCanvasArchiveDownloads} from '../activities';
 import {delay} from '../common/helpers';
 import {createTerminalAutoClear, ignoreClosedTerminal, logProcessEvent} from '../common/logging';
-import {DEV_TEMPORAL_ADDRESS, JOB_TASK_QUEUES, MAX_CORE_ACTIVITIES, TASK_QUEUE_CORE} from '../constants';
+import {getTemporalAddress} from '../common/temporalAddress';
+import {JOB_TASK_QUEUES, MAX_CORE_ACTIVITIES, TASK_QUEUE_CORE} from '../constants';
 import type {JobType} from '../interfaces';
 import {keepAwake} from './keepAwake';
 import {DEFAULT_PROFILE, loadProfile} from './profiles';
@@ -47,7 +48,7 @@ async function run() {
     const stopAutoClear = createTerminalAutoClear({workerLabel: `worker ${args.profile}`});
 
     const connection = await NativeConnection.connect({
-        address: process.env.NODE_ENV === 'production' ? process.env.TEMPORAL_ADDRESS : DEV_TEMPORAL_ADDRESS,
+        address: getTemporalAddress(),
     });
 
     setServerCheck(() => connection.withDeadline(Date.now() + SERVER_CHECK_TIMEOUT_MS, () => connection.workflowService.getSystemInfo({})));

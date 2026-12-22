@@ -1,0 +1,5 @@
+# One partition per queue. With Temporal's default of four, an ordinary job can start ahead of an urgent one.
+matching.numTaskqueueReadPartitions:
+    - value: 1
+matching.numTaskqueueWritePartitions:
+    - value: 1

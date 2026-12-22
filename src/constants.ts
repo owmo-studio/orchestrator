@@ -1,6 +1,7 @@
 import type {CaptureType, JobType} from './interfaces';
 
-export const DEV_TEMPORAL_ADDRESS = 'localhost:7233';
+// The test server from `npm run temporal`. Its port differs from the production server's, so the two can't be confused.
+export const TEST_TEMPORAL_ADDRESS = 'localhost:7234';
 
 // Task Queues
 export const TASK_QUEUE_CORE = 'core';

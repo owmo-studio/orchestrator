@@ -7,7 +7,8 @@ import seedrandom from 'seedrandom';
 import {v4 as uuidv4} from 'uuid';
 import {doesDirectoryExist, getDirectoryDateString, isValidURL, makeHashStringUsingPRNG} from '../common/helpers';
 import {getMinimumPadding, parseFrameRanges} from '../common/frameRanges';
-import {DEV_TEMPORAL_ADDRESS, RENDER_TIMEOUT_MS, TASK_QUEUE_CORE} from '../constants';
+import {getTemporalAddress} from '../common/temporalAddress';
+import {RENDER_TIMEOUT_MS, TASK_QUEUE_CORE} from '../constants';
 import {isValidScriptConfig} from '../event-scripts/validate-config';
 import {CaptureType, ScriptConfig} from '../interfaces';
 import {exploreFrames, exploreSequences, renderFrames, renderSequences} from '../workflows';
@@ -16,7 +17,7 @@ dotenv.config({quiet: true});
 
 async function run() {
     const isProduction = process.env.NODE_ENV === 'production';
-    const address = isProduction ? process.env.TEMPORAL_ADDRESS : DEV_TEMPORAL_ADDRESS;
+    const address = getTemporalAddress();
 
     const connection = await Connection.connect({address}).catch(err => {
         throw new Error(`Could not reach the Temporal server at ${address}`, {cause: err});

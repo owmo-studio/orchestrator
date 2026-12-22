@@ -5,9 +5,13 @@
 ### Breaking changes
 
 - Removed the worker's `--relaunch` option. Each capture now has its own Chrome, so there is nothing to relaunch.
+- The test server from `npm run temporal` moved to port 7234, with its web UI on 8234. `npm run worker` and `npm run submit` use it, so they can't reach a production server by accident.
+- `npm run worker.prod` and `npm run submit.prod` stop with an error when `TEMPORAL_ADDRESS` isn't set.
 
 ### Features
 
+- `npm run server` runs a production Temporal server in Docker, from a setup kept in this repo. It saves jobs in a database with daily backups, keeps finished jobs for 30 days and restarts by itself.
+- Test and production queues use one partition, which reliable priorities depend on.
 - Each capture starts its own Chrome and closes it afterwards. This replaces the shared Chrome with its memory limits and restarts, and adds about half a second per frame.
 - Ctrl+C once lets a worker finish its current work before it stops. Twice stops it now and hands the work straight back.
 - A worker clears up Chrome processes, scripts and capture folders left by a worker that crashed on the same machine.
