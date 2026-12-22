@@ -31,12 +31,16 @@ To change ports or the backup folder, edit `server/.env` and run `npm run server
 
 A backup is saved every day, and the newest 14 are kept in `server/backups/`. That folder is on the same drive as the database, so set `BACKUP_PATH` in `server/.env` to another drive if you can.
 
+`npm run server` shows the last backup, and warns if none was saved in the last day. Docker Desktop then also marks the backup container as unhealthy. If the backup drive wasn't connected when the Mac started, connect it and run `npm run server` again.
+
 To restore, on this machine or a clean install:
 
-1. On a clean install, copy your saved `.env` to `server/.env`, run `npm run server` once, and copy the backup's folder into `server/backups/`.
+1. On a clean install, copy your saved `.env` to `server/.env`, run `npm run server` once, and copy the backup's folder into the folder that `BACKUP_PATH` names, which is `server/backups/` unless you changed it.
 2. Run `npm run server:stop`.
 3. Run `npm run server:restore -- 2026-12-31T04-00-00Z`, with the name of your backup's folder.
 4. Run `npm run server`.
+
+The current data is replaced only once the whole backup has been read. If the current data is too damaged to save first, add `--discard-current` to the restore command.
 
 ## Upgrade
 
@@ -46,6 +50,10 @@ Temporal supports upgrading [one minor version at a time](https://docs.temporal.
 2. Test it with the Orchestrator on another machine.
 3. On the server, pull the change, run `npm run server:backup`, then `npm run server`. This also updates the database structure.
 
-Check for new releases every few months. A new major Postgres version can't open the old database, so moving to one needs a backup and restore.
+Check for new releases every few months. A new major Postgres version can't open the old database. To move to one:
+
+1. Run `npm run server:backup`, and copy the backup and `server/.env` somewhere safe.
+2. In `server/`, run `docker compose down --volumes`. This deletes the old database.
+3. Change the version of both `postgres` images in `compose.yaml`, then run `npm run server` and restore the backup as above.
 
 `NUM_HISTORY_SHARDS` can't be changed after the first start.

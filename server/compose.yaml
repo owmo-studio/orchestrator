@@ -57,6 +57,8 @@ services:
             DYNAMIC_CONFIG_FILE_PATH: /orchestrator/settings.yaml
         volumes:
             - ./settings.yaml:/orchestrator/settings.yaml:ro
+        labels:
+            orchestrator.settings: ${SETTINGS_VERSION:-}
         ports:
             - ${TEMPORAL_PORT:-7233}:7233
         healthcheck:
@@ -111,6 +113,13 @@ services:
         entrypoint: [/bin/bash, /orchestrator/backup.sh]
         command: [schedule]
         init: true
+        labels:
+            orchestrator.scripts: ${SCRIPTS_VERSION:-}
+        healthcheck:
+            test: [CMD, bash, /orchestrator/backup.sh, status]
+            interval: 10m
+            retries: 1
+            start_period: 10m
         depends_on:
             namespace:
                 condition: service_completed_successfully
