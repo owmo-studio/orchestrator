@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Maintenance
+
+- Types, code style, formatting and tests now run on every push. `npm run check` runs the same checks locally.
+
 ## 0.10.0 — 2026-12-21
 
 ### Breaking changes

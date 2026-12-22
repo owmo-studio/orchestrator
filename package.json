@@ -9,7 +9,8 @@
         "worker.prod": "NODE_ENV=production ts-node src/workers/worker.ts",
         "submit.prod": "NODE_ENV=production ts-node src/clients/submit.cli.ts",
         "clean": "rm -rf ./lib & rm -rf ./out/*",
-        "test": "node --test --require ts-node/register tests/*.test.cjs"
+        "test": "node --test --require ts-node/register tests/*.test.cjs",
+        "check": "tsc --noEmit && eslint . --max-warnings 0 && prettier --check . && npm test"
     },
     "nodemonConfig": {
         "execMap": {
