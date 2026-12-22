@@ -1,54 +1,32 @@
 import fs from 'fs';
 import * as path from 'path';
 import * as activity from '@temporalio/activity';
-import {assertDirectoryWritable} from '../common/helpers';
+import {assertDirectoryWritable, delay} from '../common/helpers';
 import {logActivity} from '../common/logging';
+import {stopProcessTree} from '../common/processGroup';
 import {ScriptExec} from '../interfaces';
 import {spawn} from 'child_process';
 
+const HEARTBEAT_INTERVAL_MS = 2000;
+// The end of the error output usually holds the cause, and Temporal limits how much a failure can carry.
+const MAX_ERROR_OUTPUT_LENGTH = 10_000;
+// How long to wait for the last output of a script that failed.
+const LAST_OUTPUT_TIMEOUT_MS = 1000;
+
+const runningScripts = new Set<number>();
+
+// Scripts lead their own process group, so they don't end with the worker unless it stops them.
+export async function stopRunningScripts(): Promise<void> {
+    await Promise.allSettled([...runningScripts].map(pid => stopProcessTree(pid)));
+}
+
 export async function executeScript(params: ScriptExec): Promise<void> {
     const context = activity.Context.current();
-    let cancellationRequested = false;
-    let childProcess: ReturnType<typeof spawn> | null = null;
+    const signal = context.cancellationSignal;
+    const log = (type: 'info' | 'warn' | 'error', status: string, message?: string, data?: object) =>
+        logActivity({context, type, label: 'executeScript', status, message, data});
 
-    const terminateChild = (signal: NodeJS.Signals) => {
-        if (!childProcess || childProcess.exitCode !== null || childProcess.killed) return;
-        try {
-            childProcess.kill(signal);
-        } catch {
-            // The child can exit between the status check and the signal.
-        }
-    };
-
-    const cancellationGuard = context.cancelled.catch(async err => {
-        cancellationRequested = true;
-        logActivity({
-            context,
-            type: 'warn',
-            label: 'executeScript',
-            status: 'TERMINATION_DETECTED',
-            message: 'Temporal cancelled script activity. Stopping child process.',
-            data: {
-                workflowId: context.info.workflowExecution?.workflowId,
-                runId: context.info.workflowExecution?.runId,
-                activityId: context.info.activityId,
-                label: params.label,
-            },
-        });
-        terminateChild('SIGTERM');
-        setTimeout(() => terminateChild('SIGKILL'), 5000);
-        throw err;
-    });
-    const withCancellation = <T>(promise: Promise<T>) => Promise.race([promise, cancellationGuard]) as Promise<T>;
-
-    logActivity({
-        context,
-        type: 'info',
-        label: 'executeScript',
-        status: 'INVOKED',
-        message: params.label,
-        data: params,
-    });
+    log('info', 'INVOKED', params.label, params);
 
     // Validate Script
     if (!fs.existsSync(params.script.path)) {
@@ -71,55 +49,66 @@ export async function executeScript(params: ScriptExec): Promise<void> {
     }
 
     assertDirectoryWritable(params.execPath);
+    signal.throwIfAborted();
 
-    try {
-        await withCancellation(
-            new Promise<void>((resolve, reject) => {
-                childProcess = spawn('bash', [params.script.path, params.execPath, ...(params.args ?? [])], {stdio: ['inherit', 'pipe', 'pipe']});
+    // The script leads its own process group, so it can be stopped along with everything it starts.
+    // It gets no input, because a program in a background group is suspended when it reads the terminal.
+    const script = spawn('bash', [params.script.path, params.execPath, ...(params.args ?? [])], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: true,
+    });
+    const heartbeat = setInterval(() => context.heartbeat(), HEARTBEAT_INTERVAL_MS);
 
-                const checkProcessStatus = () => {
-                    if (childProcess?.exitCode === null) {
-                        activity.heartbeat();
-                    }
-                };
+    let errorOutput = '';
+    script.stdout.setEncoding('utf8').on('data', (data: string) => log('info', 'CONSOLE', data));
+    script.stderr.setEncoding('utf8').on('data', (data: string) => {
+        errorOutput = (errorOutput + data).slice(-MAX_ERROR_OUTPUT_LENGTH);
+        log('warn', 'CONSOLE_ERROR', data);
+    });
 
-                const intervalId = setInterval(checkProcessStatus, 5000);
+    const {pid} = script;
+    if (pid) runningScripts.add(pid);
 
-                childProcess.stdout?.on('data', data => {
-                    logActivity({
-                        context,
-                        type: 'info',
-                        label: 'executeScript',
-                        status: 'CONSOLE',
-                        message: data.toString(),
-                    });
-                });
-
-                let errorOutput: string = '';
-                childProcess.stderr?.on('data', data => {
-                    errorOutput += data.toString();
-                });
-
-                childProcess.on('close', code => {
-                    clearInterval(intervalId);
-                    if (cancellationRequested) {
-                        reject(new Error('Script terminated due to activity cancellation'));
-                    } else if (code === 0) {
-                        resolve();
-                    } else {
-                        reject(new Error(`Script exited with code ${code}. Error output: ${errorOutput}`));
-                    }
-                });
-            }),
-        );
-    } finally {
-        terminateChild('SIGTERM');
+    // Another run could start as soon as this one ends, so wait until nothing is left.
+    async function stopScript() {
+        if (!pid) return;
+        try {
+            const stopped = await stopProcessTree(pid);
+            if (stopped !== 'already-stopped') log('info', 'STOPPED', stopped);
+        } catch (err) {
+            log('error', 'STOP_FAILED', String(err));
+        }
     }
 
-    logActivity({
-        context,
-        type: 'info',
-        label: 'executeScript',
-        status: 'COMPLETED',
-    });
+    let onAbort!: () => void;
+    try {
+        await new Promise<void>((resolve, reject) => {
+            onAbort = () => reject(signal.reason);
+            signal.addEventListener('abort', onAbort, {once: true});
+            script.on('error', reject);
+            const closed = new Promise<void>(resolveClosed => script.on('close', () => resolveClosed()));
+            script.on('exit', (code, exitSignal) => {
+                if (code === 0) return void closed.then(resolve);
+                // Programs that a failed script left running would hold its output open.
+                void stopScript()
+                    .then(() => Promise.race([closed, delay(LAST_OUTPUT_TIMEOUT_MS)]))
+                    .then(() => {
+                        const outcome = code === null ? `signal ${exitSignal}` : `code ${code}`;
+                        reject(new Error(`Script exited with ${outcome}. Error output: ${errorOutput}`));
+                    });
+            });
+        });
+    } catch (err) {
+        if (signal.aborted) {
+            log('warn', 'TERMINATION_DETECTED', 'Temporal cancelled the script. Stopping it and everything it started.');
+            await stopScript();
+        }
+        throw err;
+    } finally {
+        if (pid) runningScripts.delete(pid);
+        clearInterval(heartbeat);
+        signal.removeEventListener('abort', onAbort);
+    }
+
+    log('info', 'COMPLETED');
 }

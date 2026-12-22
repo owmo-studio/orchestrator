@@ -37,6 +37,7 @@
     },
     "devDependencies": {
         "@eslint/js": "^10.0.1",
+        "@temporalio/testing": "^1.28.0",
         "@tsconfig/node22": "^22.0.7",
         "@types/node": "^26.6.11",
         "@types/ps-node": "^0.1.3",

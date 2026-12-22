@@ -49,6 +49,11 @@ export function logProcessEvent(params: ProcessLogParams): void {
     }
 }
 
+// Writing to a terminal that was closed is an error, which would end the process before it can clean up.
+export function ignoreClosedTerminal(): void {
+    for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
+}
+
 export function createTerminalAutoClear(params: {workerLabel: string; intervalMs?: number}): (() => void) | null {
     if (!process.stdout.isTTY) return null;
 

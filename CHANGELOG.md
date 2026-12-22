@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixes
+
+- A capture checks that its PNG is complete and matches the canvas before publishing. A canvas too large for Chrome used to publish an empty PNG as a success.
+- `npm run submit` prints every error and exits as failed, including when it can't reach the server.
+- Reversed frame ranges are rejected at the prompt, and the suggested padding fits the highest frame number.
+- Cancelling a script stops everything it started, and force-stops whatever is left after 5 seconds. A script's error output is logged while it runs.
+
 ### Maintenance
 
 - Types, code style, formatting and tests now run on every push. `npm run check` runs the same checks locally.
