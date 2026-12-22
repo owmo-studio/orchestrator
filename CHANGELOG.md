@@ -18,7 +18,6 @@
 
 - Trouble closing Chrome no longer discards a finished frame.
 - Work that finishes while the server can't be reached keeps its result until the server answers, instead of running again.
-
 - A capture checks that its PNG is complete and matches the canvas before publishing. A canvas too large for Chrome used to publish an empty PNG as a success.
 - `npm run submit` prints every error and exits as failed, including when it can't reach the server.
 - Reversed frame ranges are rejected at the prompt, and the suggested padding fits the highest frame number.
