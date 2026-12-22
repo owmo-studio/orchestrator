@@ -38,13 +38,16 @@ async function startLabServer(namespaces) {
 async function openLab(server, namespace, {run = async () => {}, workers = {capture: 4, captureHeavy: 1, script: 4}, lostWorkCheckInterval} = {}) {
     const connection = await NativeConnection.connect({address: server.address});
     const orchestrator = new Orchestrator(new Client({connection: await Connection.connect({address: server.address}), namespace}));
+    // `log` has the frames and scripts in the order they started, and `fullLog` the folders too.
     const log = [];
-    const lab = {orchestrator, client: orchestrator.client, log, run, running: 0, mostRunning: 0};
+    const fullLog = [];
+    const lab = {orchestrator, client: orchestrator.client, log, fullLog, folders: [], run, running: 0, mostRunning: 0};
 
     async function fake(id, params) {
         const context = Context.current();
         const heartbeat = setInterval(() => context.heartbeat(), 100);
         const startedAt = Date.now();
+        fullLog.push(id);
         log.push(id);
         lab.running++;
         lab.mostRunning = Math.max(lab.mostRunning, lab.running);
@@ -59,7 +62,12 @@ async function openLab(server, namespace, {run = async () => {}, workers = {capt
     const fakes = {
         snapshotCanvasArchiveDownloads: params => fake(`${params.seed}/${params.frame.index}`, params),
         executeScript: params => fake(params.script.path, params),
-        makeOutputDirectory: params => fake(`folder ${params.path}`, params),
+        // `run` doesn't apply to folders.
+        makeOutputDirectory: async params => {
+            fullLog.push(`folder ${params.path}`);
+            lab.folders.push(params);
+            return {machine: 'fake', startedAt: Date.now(), finishedAt: Date.now()};
+        },
     };
 
     let active = [];

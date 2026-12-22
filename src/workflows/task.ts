@@ -15,9 +15,9 @@ import {HEARTBEAT_TIMEOUT, JOB_TASK_QUEUES, MAX_RUNS, RETRY_DELAY, UNCOUNTED_FAI
 import type {RenderFrame, ScriptExec} from '../interfaces';
 import {taskEnded, taskFailed, type TaskEnded} from '../jobs/messages';
 import {getMachineFromIdentity} from '../common/identity';
-import type {TaskFailure, TaskResult} from '../jobs/types';
+import type {JobFile, TaskFailure, TaskResult} from '../jobs/types';
 
-export type Work = {kind: 'setup'; params: {path: string}} | {kind: 'script'; params: ScriptExec} | {kind: 'capture'; params: RenderFrame};
+export type Work = {kind: 'setup'; params: {path: string; jobFile?: JobFile}} | {kind: 'script'; params: ScriptExec} | {kind: 'capture'; params: RenderFrame};
 
 export interface TaskInput {
     jobId: string;

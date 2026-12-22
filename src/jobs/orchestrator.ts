@@ -2,9 +2,10 @@ import {Client, Connection, WorkflowNotFoundError, WorkflowUpdateFailedError, ty
 import {v4 as uuidv4} from 'uuid';
 import {getMachineFromIdentity} from '../common/identity';
 import {VERSION} from '../common/version';
-import {MAX_FRAMES, MAX_SEEDS, MAX_SEQUENCES, TASK_QUEUE_CORE} from '../constants';
+import {TASK_QUEUE_CORE} from '../constants';
 import type {JobInput} from '../workflows/job';
 import {compareRunOrder} from './allocator';
+import {checkJob} from './jobFile';
 import {describeWorkflow, ensureQueue} from './lookup';
 import {getDetails, getTasks, getTaskWorkflows, retryTasks, setPaused, setPriority, skipTasks, type JobSnapshot} from './messages';
 import {JobPlan} from './plan';
@@ -33,9 +34,9 @@ export class Orchestrator {
         await this.client.connection.close();
     }
 
-    // Adds a job to the queue and returns its ID.
-    async submit(definition: JobDefinition, id: string = uuidv4()): Promise<string> {
-        assertWithinLimits(definition);
+    // Checks a job, adds it to the queue and returns its ID. An InvalidJobError lists everything that needs fixing.
+    async submit(job: JobDefinition, id: string = uuidv4()): Promise<string> {
+        const definition = checkJob(job);
         await ensureQueue(this.client);
         const input: JobInput = {definition, version: VERSION};
         await this.client.workflow.start('job', {
@@ -218,14 +219,4 @@ function summarizeNewJob(id: string, definition: JobDefinition): JobSummary {
         frames: plan.countFrames(),
         suspendedTasks: 0,
     };
-}
-
-function assertWithinLimits(definition: JobDefinition): void {
-    const {seeds, sequence} = definition;
-    if (seeds.length > MAX_SEEDS) throw new Error(`A job can have up to ${MAX_SEEDS} seeds, not ${seeds.length}`);
-    if (new Set(seeds).size !== seeds.length) throw new Error('Each seed can be used only once in a job, because its files would overwrite each other');
-    if (!sequence) return;
-    if (seeds.length > MAX_SEQUENCES) throw new Error(`A job can have up to ${MAX_SEQUENCES} sequences, not ${seeds.length}`);
-    const frames = sequence.ranges.reduce((total, {start, end}) => total + end - start + 1, 0) * seeds.length;
-    if (frames > MAX_FRAMES) throw new Error(`A job can have up to ${MAX_FRAMES} frames, not ${frames}`);
 }

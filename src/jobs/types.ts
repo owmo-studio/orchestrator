@@ -1,5 +1,5 @@
 // Plain data that describes jobs. The terminal commands use it now, and a UI can use the same shapes.
-import type {CaptureType, FrameRange, ScriptConfig} from '../interfaces';
+import type {CaptureType, ScriptConfig} from '../interfaces';
 
 export const PRIORITIES = ['high', 'normal', 'low'] as const;
 export type Priority = (typeof PRIORITIES)[number];
@@ -9,21 +9,22 @@ export interface JobDefinition {
     priority: Priority;
     // Which pool the frames go in.
     captureType: CaptureType;
-    // Folder everything is written to. The job creates its last part, so the rest must exist.
+    // Folder everything is written to. The job creates its last part if needed, so the rest must exist.
     outputPath: string;
-    createOutputDirectory: boolean;
     // One sequence per seed, or one still frame per seed when there is no `sequence`.
     seeds: Array<string>;
     sequence?: {
-        ranges: Array<FrameRange>;
+        // Such as "0-99" or "1,5,10-20".
+        frames: string;
         fps: number;
         padding: number;
         perSeedDirectory: boolean;
     };
     width: number;
     height: number;
-    // Render time allowed for each frame, in milliseconds.
-    frameTimeLimit: number;
+    // Render time allowed for each frame. Left out, it is the limit for its capture type.
+    frameTimeLimitMinutes?: number;
+    // Settings for one kind of renderer, kept apart from the ones every job needs.
     renderer: {
         type: 'browser';
         url: string;
@@ -31,6 +32,11 @@ export interface JobDefinition {
     };
     scripts?: ScriptConfig;
 }
+
+export const JOB_FILE_FORMAT = 1;
+
+// What `job.json` holds.
+export type JobFile = {format: typeof JOB_FILE_FORMAT} & JobDefinition;
 
 // Each pool holds a limited number of tasks across all jobs.
 export const POOLS = ['capture', 'captureHeavy', 'script', 'setup'] as const;

@@ -1,5 +1,6 @@
+import {parseFrameRanges} from '../common/frameRanges';
 import {MAX_SUSPENDED, POOL_SIZE} from '../constants';
-import type {Frame, Script} from '../interfaces';
+import type {Frame, FrameRange, Script} from '../interfaces';
 import type {FrameCounts, JobDefinition, Pool, SequenceSummary, Task, TaskFailure, TaskFilter, TaskKind, TaskPage, TaskResult, TaskState} from './types';
 
 // Older finished tasks keep their state, but not their times and machine.
@@ -50,6 +51,8 @@ export interface ReadyTask {
     start: number;
     kind: TaskKind;
     pool: Pool;
+    // True for work that belongs to the whole job instead of one sequence or frame.
+    isJobTask: boolean;
     // Set for setup and scripts.
     directory: string;
     script?: Script;
@@ -88,14 +91,9 @@ export class JobPlan {
         state?: PlanState,
     ) {
         const {scripts, sequence, seeds} = definition;
-        this.#frames = sequence ? expandRanges(sequence.ranges) : seeds.map((_, i) => i + 1);
+        this.#frames = sequence ? expandRanges(parseFrameRanges(sequence.frames)) : seeds.map((_, i) => i + 1);
         const setup: Array<Step> = [{kind: 'setup', name: 'setup'}];
-        this.#jobSteps = [
-            ...(definition.createOutputDirectory ? setup : []),
-            ...scriptSteps('pre', scripts?.work?.pre),
-            {kind: 'body'},
-            ...scriptSteps('post', scripts?.work?.post),
-        ];
+        this.#jobSteps = [...setup, ...scriptSteps('pre', scripts?.work?.pre), {kind: 'body'}, ...scriptSteps('post', scripts?.work?.post)];
         this.#sequenceSteps = sequence
             ? [
                   ...(sequence.perSeedDirectory ? setup : []),
@@ -339,6 +337,7 @@ export class JobPlan {
             start: chain.starts,
             kind: step.kind,
             pool: this.#poolOf(step)!,
+            isJobTask: sequence === undefined,
             directory: sequence === undefined ? this.definition.outputPath : this.#sequencePath(sequence),
         };
         if (step.kind === 'script') {
@@ -540,7 +539,7 @@ function shorten(message: string): string {
     return `${message.slice(0, ERROR_START_LENGTH)}\n…\n${message.slice(ERROR_START_LENGTH - MAX_ERROR_LENGTH)}`;
 }
 
-function expandRanges(ranges: Array<{start: Frame; end: Frame}>): Array<Frame> {
+function expandRanges(ranges: Array<FrameRange>): Array<Frame> {
     const frames = new Set<Frame>();
     for (const {start, end} of ranges) for (let frame = start; frame <= end; frame++) frames.add(frame);
     return [...frames];

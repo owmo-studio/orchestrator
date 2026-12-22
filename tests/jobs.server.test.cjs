@@ -5,11 +5,8 @@ const {Client, Connection} = require('@temporalio/client');
 const {perPool} = require('../src/jobs/allocator');
 const {ensureQueue, findJobsFromOtherVersions} = require('../src/jobs/lookup');
 const {Orchestrator} = require('../src/jobs/orchestrator');
-const {defineJob} = require('./helpers/jobs.cjs');
+const {defineJob, frames, OUTPUT_PATH, script} = require('./helpers/jobs.cjs');
 const {gate, openLab, startLabServer, waitFor, workerStopped} = require('./helpers/server.cjs');
-
-const script = name => ({path: `/scripts/${name}.sh`});
-const frames = (count, first = 1) => ({ranges: [{start: first, end: first + count - 1}], fps: 24, padding: 4, perSeedDirectory: false});
 
 // Each test gets its own namespace, so they share one server without sharing a queue.
 const tests = {};
@@ -21,22 +18,30 @@ function assertHandedOutBefore(seeds, first, second) {
     assert.ok(overlap < 10, `${overlap} of ${first} ran after ${second} started`);
 }
 
+// Frames can start once the job's folder is there.
+async function folderIsMade(lab, id) {
+    await waitFor(async () => (await lab.orchestrator.listTasks(id, {states: ['done']})).tasks.some(task => task.id === 'setup'), `the folder of ${id}`);
+}
+
 function serverTest(name, options, body) {
     tests[`t${Object.keys(tests).length}`] = {name, options, body};
 }
 
 serverTest('a job runs its folders, scripts and frames in order', {}, async lab => {
-    const id = await lab.orchestrator.submit(
-        defineJob({
-            createOutputDirectory: true,
-            sequence: {...frames(3), perSeedDirectory: true},
-            scripts: {work: {pre: [script('w1')], post: [script('w2')]}, sequence: {post: [script('encode')]}, frame: {post: [script('f')]}},
-        }),
-    );
+    const received = {};
+    lab.run = async (id, params) => void (received[id] = params);
+    const definition = defineJob({
+        sequence: {...frames(3), perSeedDirectory: true},
+        frameTimeLimitMinutes: 2,
+        scripts: {work: {pre: [script('w1')], post: [script('w2')]}, sequence: {post: [script('encode')]}, frame: {post: [script('f')]}},
+    });
+    const id = await lab.orchestrator.submit(definition);
     await lab.waitFor(id, job => job.status === 'done');
-    assert.deepEqual(lab.log.slice(0, 3), ['folder /out/job', '/scripts/w1.sh', 'folder /out/job/a']);
-    assert.deepEqual(lab.log.slice(-2), ['/scripts/encode.sh', '/scripts/w2.sh']);
-    assert.equal(lab.log.length, 11);
+    assert.deepEqual(lab.fullLog.slice(0, 3), [`folder ${OUTPUT_PATH}`, script('w1').path, `folder ${OUTPUT_PATH}/a`]);
+    assert.deepEqual(lab.fullLog.slice(-2), [script('encode').path, script('w2').path]);
+    assert.equal(lab.fullLog.length, 11);
+    assert.deepEqual(lab.folders, [{path: OUTPUT_PATH, jobFile: {format: 1, ...definition}}, {path: `${OUTPUT_PATH}/a`}]);
+    assert.equal(received['a/1'].timeout, 2 * 60 * 1000);
     const job = await lab.orchestrator.getJob(id);
     assert.deepEqual(job.frames, {total: 3, waiting: 0, active: 0, suspended: 0, skipped: 0, done: 3});
     assert.ok(job.finishedAt);
@@ -58,17 +63,17 @@ serverTest('a frame that keeps failing is suspended after three runs, and only i
     const {suspended} = await lab.orchestrator.getJob(id);
     assert.deepEqual(
         suspended.map(({id: task, runs, error, state, outputPath}) => ({task, runs, error, state, outputPath})),
-        [{task: 's1-f2', runs: 3, error: 'bad artwork', state: 'suspended', outputPath: '/out/job/a.0002.png'}],
+        [{task: 's1-f2', runs: 3, error: 'bad artwork', state: 'suspended', outputPath: `${OUTPUT_PATH}/a.0002.png`}],
     );
     assert.equal(lab.log.filter(entry => entry === 'a/2').length, 3);
-    assert.ok(!lab.log.includes('/scripts/encode.sh'), 'the encode waits for the frame');
+    assert.ok(!lab.log.includes(script('encode').path), 'the encode waits for the frame');
     await assert.rejects(lab.orchestrator.retry(id, ['s1-f3']), /s1-f3 is done, not suspended/);
 
     isFixed = true;
     const countBefore = lab.log.length;
     assert.deepEqual(await lab.orchestrator.retry(id), ['s1-f2']);
     await lab.waitFor(id, job => job.status === 'done');
-    assert.deepEqual(lab.log.slice(countBefore), ['a/2', '/scripts/encode.sh']);
+    assert.deepEqual(lab.log.slice(countBefore), ['a/2', script('encode').path]);
     await assert.rejects(lab.orchestrator.retry(id), /already ended \(done\)/);
 });
 
@@ -80,7 +85,7 @@ serverTest('a skipped frame lets the waiting work run, and stays listed as skipp
     await lab.waitFor(id, job => job.status === 'needs-attention' && job.frames.done === 2);
     assert.deepEqual(await lab.orchestrator.skip(id, ['s1-f2']), ['s1-f2']);
     await lab.waitFor(id, job => job.status === 'done');
-    assert.equal(lab.log.at(-1), '/scripts/encode.sh');
+    assert.equal(lab.log.at(-1), script('encode').path);
     const job = await lab.orchestrator.getJob(id);
     assert.equal(job.frames.skipped, 1);
     assert.deepEqual(
@@ -125,7 +130,8 @@ serverTest('stopping a worker does not use up a run', {}, async lab => {
     const id = await lab.orchestrator.submit(defineJob({sequence: frames(1)}));
     await lab.waitFor(id, job => job.status === 'done');
     assert.equal(runs, 8);
-    assert.equal((await lab.orchestrator.listTasks(id)).tasks[0].runs, 3);
+    const {tasks} = await lab.orchestrator.listTasks(id, {sequence: 1});
+    assert.equal(tasks[0].runs, 3);
 });
 
 serverTest('jobs run in the order submitted, and an urgent one waits for no more than the pool', {workers: {capture: 1}}, async lab => {
@@ -134,9 +140,10 @@ serverTest('jobs run in the order submitted, and an urgent one waits for no more
     const submit = (seed, priority) => lab.orchestrator.submit(defineJob({name: seed, seeds: [seed], priority, sequence: frames(30)}));
     const older = await submit('older', 'normal');
     await lab.waitFor(older, job => job.active.length === 10);
-    await submit('newer', 'normal');
-    await submit('low', 'low');
+    const newer = await submit('newer', 'normal');
+    const low = await submit('low', 'low');
     const urgent = await submit('urgent', 'high');
+    await Promise.all([newer, low, urgent].map(id => folderIsMade(lab, id)));
     await waitFor(async () => (await lab.orchestrator.listJobs()).length === 4, 'every job in the list');
     assert.deepEqual(
         (await lab.orchestrator.listJobs()).map(({name}) => name),
@@ -157,7 +164,7 @@ serverTest('a job of many short sequences keeps its place in the order', {worker
     const low = await lab.orchestrator.submit(defineJob({seeds: ['low'], priority: 'low', sequence: frames(30)}));
     await lab.waitFor(low, job => job.active.length === 10);
     const high = await lab.orchestrator.submit(defineJob({seeds: Array.from({length: 30}, (_, i) => `high${i}`), priority: 'high', sequence: frames(1)}));
-    await lab.waitFor(high, job => job.status === 'waiting');
+    await folderIsMade(lab, high);
     hold.open();
     await waitFor(async () => lab.log.length === 60, 'every frame');
     const order = lab.log.map(entry => entry.startsWith('high'));
@@ -201,8 +208,9 @@ serverTest('a job can change priority while it waits', {workers: {capture: 1}}, 
     const submit = seed => lab.orchestrator.submit(defineJob({name: seed, seeds: [seed], sequence: frames(15)}));
     const first = await submit('first');
     await lab.waitFor(first, job => job.active.length === 10);
-    await submit('second');
+    const second = await submit('second');
     const third = await submit('third');
+    await Promise.all([second, third].map(id => folderIsMade(lab, id)));
     await lab.orchestrator.setPriority(third, 'high');
     hold.open();
     await waitFor(async () => lab.log.length === 45, 'every frame');
@@ -419,7 +427,7 @@ serverTest('a long job continues in new runs, and each frame still runs once', {
     const id = await lab.orchestrator.submit(defineJob({seeds: ['a', 'b'], sequence: frames(75), scripts: {sequence: {post: [script('encode')]}}}));
     await lab.waitFor(id, job => job.status === 'done');
     assert.equal(lab.log.length, 152);
-    assert.equal(new Set(lab.log.filter(entry => entry !== '/scripts/encode.sh')).size, 150);
+    assert.equal(new Set(lab.log.filter(entry => entry !== script('encode').path)).size, 150);
     assert.ok(lab.mostRunning <= 11, `${lab.mostRunning} ran at once`);
     for (const workflow of [id, 'orchestrator-queue']) {
         const {raw} = await lab.client.workflow.getHandle(workflow).describe();

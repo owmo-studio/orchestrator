@@ -5,6 +5,7 @@
 ### Breaking changes
 
 - Jobs submitted to earlier versions can't be carried over. Finish or cancel every job before you upgrade, including any that are stuck. A worker now refuses to start while a job from another version is open, and names it.
+- A job whose pre/post scripts don't exist on the machine that submits it is refused.
 - Removed the worker's `--relaunch` option. Each capture now has its own Chrome, so there is nothing to relaunch.
 - The test server from `npm run temporal` moved to port 7234, with its web UI on 8234. `npm run worker` and `npm run submit` use it, so they can't reach a production server by accident.
 - `npm run worker.prod` and `npm run submit.prod` stop with an error when `TEMPORAL_ADDRESS` isn't set.
@@ -15,6 +16,9 @@
 - `npm run jobs` lists jobs in the order they run, shows one in detail, and pauses, resumes or reprioritises it. Add `--json` for plain data.
 - Jobs have a name and a high, normal or low priority.
 - All jobs share pools of 10 tasks for each type, so an urgent job starts soon and one stuck frame no longer leaves machines idle.
+- One JSON file can hold a whole job. Each job saves its own as `job.json` in its output folder, and `npm run submit -- --file job.json` runs it again.
+- A job file can set a time limit for each frame. A frame that passes it counts as a failed run.
+- Jobs are checked before they start, including the web address, output folder, scripts, seeds and frame ranges. Every problem is listed at once.
 - The `Orchestrator` class does everything the commands do, ready for a UI.
 - `npm run server` runs a production Temporal server in Docker, from a setup kept in this repo. It saves jobs in a database with daily backups, keeps finished jobs for 30 days and restarts by itself.
 - Test and production queues use one partition, which reliable priorities depend on.
