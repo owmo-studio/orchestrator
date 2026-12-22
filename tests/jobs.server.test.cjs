@@ -343,7 +343,12 @@ serverTest('a job and its order survive the workers restarting', {workers: {capt
     assert.equal((await lab.orchestrator.listJobs()).length, 2);
     await lab.startWorkers();
     await lab.waitFor(second, job => job.status === 'done');
-    assert.equal((await lab.orchestrator.getJob(first)).status, 'done');
+    await lab.waitFor(first, job => job.status === 'done');
+    assertHandedOutBefore(
+        lab.log.map(entry => entry[0]),
+        'a',
+        'b',
+    );
     assert.equal(lab.log.length, 80);
     assert.equal(new Set(lab.log).size, 80);
 });

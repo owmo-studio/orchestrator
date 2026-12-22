@@ -81,7 +81,8 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
         if (ending) return isEnded || ending !== 'cancelled' ? ending : 'cancelling';
         if (plan.countSuspended() > 0) return 'needs-attention';
         if (paused) return 'paused';
-        return plan.listHeld().length > 0 ? 'running' : 'waiting';
+        // Once every task has ended, the job only has to close.
+        return plan.isFinished || plan.listHeld().length > 0 ? 'running' : 'waiting';
     }
 
     let finishedAt: string | null = null;
