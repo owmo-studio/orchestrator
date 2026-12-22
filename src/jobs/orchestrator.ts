@@ -147,21 +147,15 @@ export class Orchestrator {
         }
     }
 
-    // A question to a job waits for a worker, so give up after a while.
+    // A question to a job waits for a worker, so give up after a while. The deadline also ends the question itself.
+    // Left open, it would be asked again after the connection closes, and that crashes the process.
     async #ask<T>(operation: () => Promise<T>, noAnswer = NO_WORKER): Promise<T> {
-        let timer: NodeJS.Timeout | undefined;
-        const answer = operation();
-        // It can still fail after the time is up.
-        answer.catch(() => {});
+        const deadline = Date.now() + WORKER_TIMEOUT_MS;
         try {
-            return await Promise.race([
-                answer,
-                new Promise<never>((_, reject) => {
-                    timer = setTimeout(() => reject(new Error(noAnswer)), WORKER_TIMEOUT_MS);
-                }),
-            ]);
-        } finally {
-            clearTimeout(timer);
+            return await this.client.withDeadline(deadline, operation);
+        } catch (err) {
+            if (Date.now() >= deadline) throw new Error(noAnswer, {cause: err});
+            throw err;
         }
     }
 

@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
 const {after, before, describe, test} = require('node:test');
+const {Client, Connection} = require('@temporalio/client');
 const {ensureQueue, findJobsFromOtherVersions} = require('../src/jobs/lookup');
+const {Orchestrator} = require('../src/jobs/orchestrator');
 const {defineJob} = require('./helpers/jobs.cjs');
 const {gate, openLab, startLabServer, waitFor, workerStopped} = require('./helpers/server.cjs');
 
@@ -427,6 +429,17 @@ serverTest('a job with nobody to answer says so', {workers: {}}, async lab => {
     await lab.client.workflow.getHandle(id).terminate();
     const job = await lab.orchestrator.getJob(id);
     assert.deepEqual([job.status, job.definition.name, job.frames.total], ['failed', 'waiting', 3]);
+});
+
+serverTest('giving up on a question that no worker answers leaves nothing behind that crashes later', {}, async lab => {
+    // Temporal's client keeps asking about a job that no worker has seen.
+    await lab.stopWorkers();
+    const id = await lab.orchestrator.submit(defineJob());
+    const asking = new Orchestrator(new Client({connection: await Connection.connect({address: server.address}), namespace: lab.client.options.namespace}));
+    await assert.rejects(asking.listTasks(id), /No worker answered/);
+    await asking.close();
+    // The Temporal client asks again after a moment, and an error there would fail this test.
+    await new Promise(resolve => setTimeout(resolve, 1000));
 });
 
 describe('jobs on a temporary Temporal server', {concurrency: 8}, () => {
