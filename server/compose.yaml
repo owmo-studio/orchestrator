@@ -52,6 +52,8 @@ services:
         environment:
             <<: *temporal-database
             BIND_ON_IP: 0.0.0.0
+            # There is no sign-in. Later versions of Temporal don't start unless this says so.
+            TEMPORAL_ALLOW_NO_AUTH: 'true'
             # Fixed when the server first starts. Changing it later needs a new, empty server.
             NUM_HISTORY_SHARDS: 512
             DYNAMIC_CONFIG_FILE_PATH: /orchestrator/settings.yaml

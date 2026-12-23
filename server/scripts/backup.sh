@@ -11,6 +11,8 @@ DATABASES=(temporal temporal_visibility)
 NAME_PATTERN='20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*Z'
 DAY_IN_MINUTES=1430
 TOO_OLD_IN_MINUTES=1560
+# Leaves out notes such as "does not exist, skipping", which look like trouble in a restore.
+export PGOPTIONS='--client-min-messages=warning'
 
 # Zero would delete every backup.
 if ! [[ $BACKUPS_TO_KEEP =~ ^[1-9][0-9]*$ ]]; then
