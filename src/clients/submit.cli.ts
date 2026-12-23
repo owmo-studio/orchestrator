@@ -6,6 +6,7 @@ import path from 'path';
 import seedrandom from 'seedrandom';
 import {v4 as uuidv4} from 'uuid';
 import {doesDirectoryExist, getDirectoryDateString, isValidURL, makeHashStringUsingPRNG} from '../common/helpers';
+import {getMinimumPadding, parseFrameRanges} from '../common/frameRanges';
 import {DEV_TEMPORAL_ADDRESS, RENDER_TIMEOUT_MS, TASK_QUEUE_CORE} from '../constants';
 import {isValidScriptConfig} from '../event-scripts/validate-config';
 import {CaptureType, ScriptConfig} from '../interfaces';
@@ -14,13 +15,14 @@ import {exploreFrames, exploreSequences, renderFrames, renderSequences} from '..
 dotenv.config({quiet: true});
 
 async function run() {
+    const isProduction = process.env.NODE_ENV === 'production';
+    const address = isProduction ? process.env.TEMPORAL_ADDRESS : DEV_TEMPORAL_ADDRESS;
+
+    const connection = await Connection.connect({address}).catch(err => {
+        throw new Error(`Could not reach the Temporal server at ${address}`, {cause: err});
+    });
+
     try {
-        const isProduction = process.env.NODE_ENV === 'production';
-
-        const connection = await Connection.connect({
-            address: isProduction ? process.env.TEMPORAL_ADDRESS : DEV_TEMPORAL_ADDRESS,
-        });
-
         const client = new Client({connection});
 
         let goal!: string;
@@ -86,10 +88,7 @@ async function run() {
 
         const workflow = await determineWorkflow();
 
-        if (!workflow) {
-            console.error('no matching workflow, exiting...');
-            return;
-        }
+        if (!workflow) throw new Error('No matching workflow');
 
         const uuid = uuidv4();
 
@@ -186,38 +185,25 @@ async function run() {
                 message: 'Frame range(s):',
                 required: true,
                 default: '0',
-                validate: input => /^(\d+(-\d+)?)(,(\d+(-\d+)?))*$/.test(input),
+                validate: input => {
+                    try {
+                        parseFrameRanges(input);
+                        return true;
+                    } catch (err) {
+                        return (err as Error).message;
+                    }
+                },
             });
 
-            params['frameRanges'] = [];
+            const ranges = parseFrameRanges(frameRange);
+            params['frameRanges'] = ranges;
 
-            let low = Infinity;
-            let high = -Infinity;
-
-            const ranges = frameRange.split(',');
-            for (const range of ranges) {
-                const frames = range.split('-');
-                if (frames.length > 2) throw new Error(`Frame Range "${range}" is not supported`);
-
-                const frameRange = {
-                    start: parseInt(frames[0]),
-                    end: parseInt(frames[frames.length === 2 ? 1 : 0]),
-                };
-
-                if (frameRange.start > frameRange.end) throw new Error(`Frame Range "${range}" cannot have start greater than end`);
-                if (frameRange.start < 0 || frameRange.end < 0) throw new Error(`Frame Range "${range} cannot be less than zero`);
-
-                params['frameRanges'].push(frameRange);
-
-                low = Math.min(low, frameRange.start);
-                high = Math.max(high, frameRange.end);
-            }
-
+            const minimumPadding = getMinimumPadding(ranges);
             params['padding'] = await number({
                 message: 'Frame padding:',
                 required: true,
-                default: String(high - low).length,
-                min: String(high - low).length,
+                default: minimumPadding,
+                min: minimumPadding,
             });
 
             params['framerate'] = await number({
@@ -367,13 +353,18 @@ async function run() {
         }
 
         console.log(`\nWorkflow Submitted - ${uuid}\n`);
-        return;
     } finally {
-        process.exit(0);
+        await connection.close();
     }
 }
 
 run().catch(err => {
+    // Ctrl+C at a prompt is a choice, not an error.
+    if (err instanceof Error && err.name === 'ExitPromptError') {
+        console.log('\nNothing was submitted.');
+        process.exitCode = 130;
+        return;
+    }
     console.error(err);
-    process.exit(1);
+    process.exitCode = 1;
 });

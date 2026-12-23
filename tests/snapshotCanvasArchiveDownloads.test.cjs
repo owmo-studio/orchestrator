@@ -12,6 +12,9 @@ const {RENDER_TIMEOUT_MS} = require('../src/constants');
 const {BrowserManager} = require('../src/managers/browser.manager');
 const {snapshotCanvasArchiveDownloads} = require('../src/activities/snapshotCanvasArchiveDownloads');
 
+const {makePng} = require('./helpers/png.cjs');
+
+const finalCanvas = makePng(640, 480);
 const done = {type: 'status', data: 'done'};
 
 function fakeWindow(top) {
@@ -45,15 +48,25 @@ function fixture(t, onNavigate = () => {}) {
     const client = new EventEmitter();
     const main = fakeWindow();
     const child = fakeWindow(main.window);
-    const state = {captures: 0, closes: 0, detached: 0, disconnected: 0, releases: 0, restarts: []};
+    const state = {
+        captures: 0,
+        closes: 0,
+        detached: 0,
+        disconnected: 0,
+        releases: 0,
+        restarts: [],
+        dataURL: 'data:image/png;base64,' + finalCanvas.toString('base64'),
+    };
     const document = {
         querySelector(selector) {
             assert.equal(selector, 'canvas');
             state.captures++;
             return {
+                width: 640,
+                height: 480,
                 toDataURL: format => {
                     assert.equal(format, 'image/png');
-                    return 'data:image/png;base64,' + Buffer.from('final canvas').toString('base64');
+                    return state.dataURL;
                 },
             };
         },
@@ -147,7 +160,7 @@ test('an immediate done captures the retained final canvas once, with no archive
     const {archive, screenshot} = await result;
     assert.equal(archive, '');
     assert.equal(path.basename(screenshot), 'seed.002.png');
-    assert.equal(fs.readFileSync(screenshot, 'utf8'), 'final canvas');
+    assert.deepEqual(fs.readFileSync(screenshot), finalCanvas);
     assert.equal(f.state.captures, 1);
     assert.equal(f.state.config.fitMode, 'exact');
     assert.equal(f.state.config.keepCanvasOnDestroy, true);
@@ -271,6 +284,31 @@ test('Temporal cancellation during final cleanup preserves the previous PNG and 
     assert.deepEqual(fs.readdirSync(f.outputRootPath).sort(), existing);
     f.assertCleanup(['activity-cancelled']);
 });
+
+for (const [name, dataURL, expected] of [
+    ['an empty PNG', 'data:,', /no image for the 640 × 480 px canvas/],
+    ['a truncated PNG', 'data:image/png;base64,' + finalCanvas.subarray(0, -20).toString('base64'), /incomplete PNG/],
+    ['a PNG of another size', 'data:image/png;base64,' + makePng(320, 240).toString('base64'), /is 320 × 240 px/],
+]) {
+    test(name + ' fails the capture and keeps the previous files', async t => {
+        const f = fixture(t);
+        f.state.dataURL = dataURL;
+        const existing = ['seed.002.png', 'seed.002.zip'];
+        for (const filename of existing) fs.writeFileSync(path.join(f.outputRootPath, filename), 'previous render');
+        const rejection = assert.rejects(f.start(), expected);
+        await flush();
+        f.begin();
+        f.complete();
+        f.main.post(done);
+        await flush();
+        await f.tick(100);
+        await f.tick(1000);
+        await rejection;
+        assert.deepEqual(fs.readdirSync(f.outputRootPath).sort(), existing);
+        for (const filename of existing) assert.equal(fs.readFileSync(path.join(f.outputRootPath, filename), 'utf8'), 'previous render');
+        f.assertCleanup();
+    });
+}
 
 test('a canceled download fails the activity independently of Temporal cancellation', async t => {
     const f = fixture(t);

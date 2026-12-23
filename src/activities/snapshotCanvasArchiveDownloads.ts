@@ -5,6 +5,7 @@ import path from 'path';
 import {MAX_RENDER_DURATION_MS} from '../constants';
 import {assertDirectoryWritable, closeWithTimeout, composeEngineConfigURL, createZipArchive} from '../common/helpers';
 import {logActivity} from '../common/logging';
+import {assertCompletePng} from '../common/png';
 import {RenderFrame} from '../interfaces';
 import {BrowserManager} from '../managers/browser.manager';
 
@@ -274,15 +275,18 @@ export async function snapshotCanvasArchiveDownloads(params: RenderFrame): Promi
                 }
                 await wait('createZipArchive', () => createZipArchive([...files], path.join(directory, 'archive.zip')));
             }
-            const canvasData = await wait('capture canvas', () =>
+            const canvas = await wait('capture canvas', () =>
                 ownedPage.evaluate(() => {
                     const canvas = document.querySelector('canvas');
                     if (!canvas) throw new Error('Final render canvas is missing');
-                    return canvas.toDataURL('image/png');
+                    // Chrome returns "data:," when it can't save the canvas.
+                    return {width: canvas.width, height: canvas.height, data: canvas.toDataURL('image/png').split(',')[1]};
                 }),
             );
             checkActive();
-            fs.writeFileSync(path.join(directory, 'capture.png'), Buffer.from(canvasData.split(',')[1], 'base64'));
+            const png = Buffer.from(canvas.data, 'base64');
+            assertCompletePng(png, canvas.width, canvas.height);
+            fs.writeFileSync(path.join(directory, 'capture.png'), png);
         } catch (err) {
             failure ??= err instanceof Error ? err : new Error(String(err));
             throw failure;
