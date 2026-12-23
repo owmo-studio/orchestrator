@@ -157,7 +157,8 @@ export class Orchestrator {
         try {
             return await this.client.withDeadline(deadline, operation);
         } catch (err) {
-            if (Date.now() >= deadline) throw new Error(noAnswer, {cause: err});
+            // Temporal's client can give up a few milliseconds early.
+            if (Date.now() >= deadline - 100) throw new Error(noAnswer, {cause: err});
             throw err;
         }
     }
