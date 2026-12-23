@@ -20,7 +20,7 @@ export function describeJob(job: JobDefinition, environment: Environment, addres
         ['Frames', describeFrames(job)],
         [seeds.length === 1 ? 'Seed' : 'Seeds', describeSeeds(seeds)],
         ...(frameTimeLimitMinutes === undefined ? [] : [['Time limit', `${frameTimeLimitMinutes} minutes per frame`] as [string, string]]),
-        ['Scripts', scripts.length > 0 ? scripts.join('\n') : 'None'],
+        ['Scripts', scripts.length > 0 ? [...(job.scripts?.name ? [job.scripts.name] : []), ...scripts].join('\n') : 'None'],
         ['Output', `${outputPath}${sequence?.perSeedDirectory ? '\nEach seed in its own folder' : ''}`],
     ]);
 }

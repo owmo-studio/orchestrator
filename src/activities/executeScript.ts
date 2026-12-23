@@ -1,5 +1,5 @@
-import {promises as fs} from 'fs';
-import * as path from 'path';
+import fs from 'fs';
+import path from 'path';
 import * as activity from '@temporalio/activity';
 import {callDrive, requireDrive} from '../common/drives';
 import {assertDirectoryWritable, delay} from '../common/helpers';
@@ -17,23 +17,35 @@ const HEARTBEAT_INTERVAL_MS = 2000;
 const LAST_OUTPUT_TIMEOUT_MS = 1000;
 
 export async function executeScript(params: ScriptExec, origin: TaskOrigin): Promise<TaskResult> {
-    const label = `script ${path.basename(params.script.path)}${params.label && ` for ${params.label}`}`;
-    return runTask({...origin, label}, (signal, {log}) => run(params, signal, log));
+    const label = `script ${params.name}${params.label && ` for ${params.label}`}`;
+    return runTask({...origin, label}, async (signal, {log}) => {
+        await requireDrive(params.execPath);
+        await callDrive(() => assertDirectoryWritable(params.execPath));
+        signal.throwIfAborted();
+        const directory = WorkerRun.current.makeScriptDirectory();
+        try {
+            await run(params, directory, signal, log);
+        } finally {
+            fs.rmSync(directory, {recursive: true, force: true});
+        }
+    });
 }
 
-async function run(params: ScriptExec, signal: AbortSignal, log: TaskLog): Promise<void> {
+async function run({name, text, args, variables, execPath}: ScriptExec, directory: string, signal: AbortSignal, log: TaskLog): Promise<void> {
     const context = activity.Context.current();
-
-    await requireDrive(params.execPath);
-    await callDrive(() => validate(params));
-    signal.throwIfAborted();
+    const scriptPath = path.join(directory, path.basename(name));
+    const tempPath = path.join(directory, 'temp');
+    fs.writeFileSync(scriptPath, text);
+    fs.mkdirSync(tempPath);
 
     // The script leads its own process group, so it can be stopped along with everything it starts.
     // It gets no input, because a program in a background group is suspended when it reads the terminal.
-    const script = spawn('bash', [params.script.path, params.execPath, ...(params.args ?? [])], {
+    // With -e, it stops at the first command that fails.
+    const script = spawn('bash', ['-e', scriptPath, ...args], {
+        cwd: tempPath,
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,
-        env: {...process.env, ...WorkerRun.current.scriptEnvironment},
+        env: {...process.env, ...variables, EXEC_DIR: execPath, TEMP_DIR: tempPath, ...WorkerRun.current.scriptEnvironment},
     });
 
     // The end usually holds the cause.
@@ -92,20 +104,4 @@ async function run(params: ScriptExec, signal: AbortSignal, log: TaskLog): Promi
         clearInterval(heartbeat);
         signal.removeEventListener('abort', onAbort);
     }
-}
-
-async function validate({script, execPath}: ScriptExec): Promise<void> {
-    const stat = (target: string) => fs.stat(target).catch(() => undefined);
-
-    const file = await stat(script.path);
-    if (!file) throw new Error(`Script path does not exist: ${script.path}`);
-    if (!file.isFile()) throw new Error(`Script path is not a file: ${script.path}`);
-    if (!path.isAbsolute(script.path)) throw new Error(`Script path is not absolute: ${script.path}`);
-    if (path.extname(script.path) !== '.sh') throw new Error(`Script path extension is not ".sh": ${script.path}`);
-
-    const folder = await stat(execPath);
-    if (!folder) throw new Error(`ExecPath does not exist: ${execPath}`);
-    if (!folder.isDirectory()) throw new Error(`ExecPath is not a directory: ${execPath}`);
-    if (!path.isAbsolute(execPath)) throw new Error(`ExecPath is not absolute: ${execPath}`);
-    await assertDirectoryWritable(execPath);
 }

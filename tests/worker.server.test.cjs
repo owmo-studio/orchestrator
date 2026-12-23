@@ -159,6 +159,18 @@ test('a job whose drive is missing fails at once and says so, and a job on this 
     await here.cancel();
 });
 
+test('a job runs the scripts it was submitted with, whatever happens to their files', async t => {
+    const f = workerLab(t, server);
+    const job = await f.submit({name: 'packed'});
+    fs.rmSync(f.scriptPath);
+    await f.startWorker();
+    await until(() => f.read('packed/started').length === 1, START_TIMEOUT_MS);
+    const saved = JSON.parse(fs.readFileSync(path.join(f.root, 'packed/job.json'), 'utf8'));
+    assert.deepEqual(saved.scripts.work, {pre: [{path: 'script.sh'}]});
+    assert.match(saved.scripts.files['script.sh'], /echo \$\$ >> started/);
+    await job.cancel();
+});
+
 test('a worker that finds several problems lists them all and takes no work', async t => {
     const f = workerLab(t, server);
     const job = await f.submit();

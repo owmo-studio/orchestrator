@@ -4,6 +4,7 @@ const {after, before, describe, test} = require('node:test');
 const {Client, Connection} = require('@temporalio/client');
 const {VERSION} = require('../src/common/version');
 const {perPool} = require('../src/jobs/allocator');
+const {checkJob} = require('../src/jobs/jobFile');
 const {ensureQueue, findJobsFromOtherVersions} = require('../src/jobs/lookup');
 const {Orchestrator} = require('../src/jobs/orchestrator');
 const {JobPlan} = require('../src/jobs/plan');
@@ -56,10 +57,10 @@ serverTest('a job runs its folders, scripts and frames in order', {}, async lab 
     });
     const id = await lab.orchestrator.submit(definition);
     await lab.waitFor(id, job => job.status === 'done');
-    assert.deepEqual(lab.fullLog.slice(0, 3), [`folder ${OUTPUT_PATH}`, script('w1').path, `folder ${OUTPUT_PATH}/a`]);
-    assert.deepEqual(lab.fullLog.slice(-2), [script('encode').path, script('w2').path]);
+    assert.deepEqual(lab.fullLog.slice(0, 3), [`folder ${OUTPUT_PATH}`, 'w1.sh', `folder ${OUTPUT_PATH}/a`]);
+    assert.deepEqual(lab.fullLog.slice(-2), ['encode.sh', 'w2.sh']);
     assert.equal(lab.fullLog.length, 11);
-    assert.deepEqual(lab.folders, [{path: OUTPUT_PATH, jobFile: {format: 2, ...definition}}, {path: `${OUTPUT_PATH}/a`}]);
+    assert.deepEqual(lab.folders, [{path: OUTPUT_PATH, jobFile: {format: 2, ...checkJob(definition)}}, {path: `${OUTPUT_PATH}/a`}]);
     assert.equal(received['a/1'].timeout, 2 * 60 * 1000);
     const job = await lab.orchestrator.getJob(id);
     assert.deepEqual(job.frames, {total: 3, waiting: 0, active: 0, failing: 0, skipped: 0, done: 3});
@@ -87,14 +88,14 @@ serverTest('a failed frame gives up its spot and waits, and only it runs again',
     );
     assert.equal(Date.parse(retryAt) - Date.parse(finishedAt), 60_000);
     assert.equal(lab.log.filter(entry => entry === 'a/2').length, 1);
-    assert.ok(!lab.log.includes(script('encode').path), 'the encode waits for the frame');
+    assert.ok(!lab.log.includes('encode.sh'), 'the encode waits for the frame');
     await assert.rejects(lab.orchestrator.retry(id, ['s1-f3']), /s1-f3 is done, not failing/);
 
     isFixed = true;
     const countBefore = lab.log.length;
     assert.deepEqual(await lab.orchestrator.retry(id), ['s1-f2']);
     await lab.waitFor(id, job => job.status === 'done');
-    assert.deepEqual(lab.log.slice(countBefore), ['a/2', script('encode').path]);
+    assert.deepEqual(lab.log.slice(countBefore), ['a/2', 'encode.sh']);
     await assert.rejects(lab.orchestrator.retry(id), /already ended \(done\)/);
 });
 
@@ -144,7 +145,7 @@ serverTest('a skipped encode also skips the script that deletes its frames, and 
     const ran = [];
     lab.run = async (id, params) => {
         if (!id.endsWith('.sh')) return;
-        const name = `${params.args[2] ?? 'job'} ${id.split('/').pop()}`;
+        const name = `${params.variables.SEED || 'job'} ${id}`;
         ran.push(name);
         if (name === 'a encode.sh') throw new Error('no encoder');
     };
@@ -668,7 +669,7 @@ serverTest('a long job continues in new runs, and each frame still runs once', {
     await lab.orchestrator.retry(id);
     await lab.waitFor(id, job => job.status === 'done');
     assert.equal(lab.log.length, 153);
-    assert.equal(new Set(lab.log.filter(entry => entry !== script('encode').path)).size, 150);
+    assert.equal(new Set(lab.log.filter(entry => entry !== 'encode.sh')).size, 150);
     assert.ok(lab.mostRunning <= 11, `${lab.mostRunning} ran at once`);
     for (const workflow of [id, 'orchestrator-queue']) {
         const {raw} = await lab.client.workflow.getHandle(workflow).describe();

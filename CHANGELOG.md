@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.16.0 — 2026-12-23
+
+### Breaking changes
+
+- A script gets what it runs for as variables, such as `$SEED`, `$FRAME` and `$EXEC_DIR`. Its own options are now `$1`, `$2` and so on. Before, both were in one list of arguments. Update your scripts together with this version.
+- A script has to be a single file. `npm run submit` refuses one that loads others from its own folder.
+
+### Features
+
+- A job takes a copy of its scripts when you submit it, and keeps it in `job.json` too. Only the machine you submit from needs the script files, and changing them doesn't change jobs that are already submitted.
+- `npm run submit` lists your sets of scripts by name. Set `SCRIPTS_PATH` in `.env` to the folder they are in.
+- Paths of scripts can start from the folder of the file that names them.
+- Every script gets an empty folder for temporary files, which is removed when it ends.
+
 ## 0.15.0 — 2026-12-23
 
 ### Breaking changes

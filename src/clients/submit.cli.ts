@@ -11,9 +11,10 @@ import {doesDirectoryExist, getDirectoryDateString, makeHashStringUsingPRNG} fro
 import {getOutputRoot} from '../common/outputRoot';
 import {getTemporalAddress, MissingSettingError} from '../common/temporalAddress';
 import type {ScriptConfig} from '../interfaces';
-import {checkJob, findFrameProblems, findScriptProblems, findSeedProblems, findURLProblems, InvalidJobError, readJobFile} from '../jobs/jobFile';
+import {checkJob, findFrameProblems, findSeedProblems, findURLProblems, InvalidJobError, readJobFile} from '../jobs/jobFile';
 import {MAX_PADDING, MAX_SEEDS, MAX_SEQUENCES} from '../constants';
 import {Orchestrator} from '../jobs/orchestrator';
+import {listScriptSets, readScriptSet, type ScriptSet} from '../jobs/scripts';
 import type {JobDefinition, Priority, Tag} from '../jobs/types';
 import {describeJob} from './describeJob';
 
@@ -155,12 +156,7 @@ async function askForJob(id: string): Promise<JobDefinition> {
 
     const sequence = type === 'sequences' ? {...(await askForFrames(seeds.length)), perSeedDirectory} : undefined;
 
-    const configPath = await input({
-        message: 'Pre/Post JSON config (optional):',
-        default: '',
-        validate: configPath => answer(readScriptConfig(configPath).problems),
-    });
-    const {scripts} = readScriptConfig(configPath);
+    const scripts = await askForScripts();
 
     const tag = await select<Tag>({
         message: 'Which workers can run it?',
@@ -231,13 +227,41 @@ async function askForFrames(sequenceCount: number) {
     return {frames, fps, padding};
 }
 
-function readScriptConfig(configPath: string): {scripts?: ScriptConfig; problems: Array<string>} {
-    if (configPath === '') return {problems: []};
+async function askForScripts(): Promise<ScriptConfig | undefined> {
+    const sets = findScriptSets();
+    const choice = await select<ScriptSet | 'none' | 'file'>({
+        message: 'Which scripts should run?',
+        pageSize: 15,
+        choices: [
+            {name: 'None', value: 'none'},
+            ...sets.map(set => ({
+                name: set.name,
+                value: set,
+                description: set.description,
+                disabled: set.problems.length > 0 && `can't be used: ${set.problems[0]}`,
+            })),
+            {name: 'Another file', value: 'file', description: 'A JSON file with pre and post scripts'},
+        ],
+        default: 'none',
+    });
+    if (choice === 'none') return undefined;
+    if (choice !== 'file') return choice.scripts;
+    const filePath = await input({
+        message: 'Path of the file:',
+        required: true,
+        validate: filePath => answer(readScriptSet(filePath).problems),
+    });
+    return readScriptSet(filePath).scripts;
+}
+
+function findScriptSets(): Array<ScriptSet> {
+    const scriptsPath = process.env.SCRIPTS_PATH;
+    if (!scriptsPath) return [];
     try {
-        const scripts = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-        return {scripts, problems: findScriptProblems(scripts)};
+        return listScriptSets(scriptsPath);
     } catch (err) {
-        return {problems: [`Could not read this file: ${(err as Error).message}`]};
+        console.log(styleText('yellow', `Could not read the sets in SCRIPTS_PATH: ${(err as Error).message}`));
+        return [];
     }
 }
 

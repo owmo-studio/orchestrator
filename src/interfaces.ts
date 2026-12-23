@@ -26,11 +26,15 @@ export interface FrameRange {
 }
 
 export interface Script {
+    // Where the file is or, once the job is checked, its name in `files`.
     path: string;
     args?: Array<string>;
 }
 
 export interface ScriptConfig {
+    // From the set that the job uses.
+    name?: string;
+    description?: string;
     work?: {
         pre?: Array<Script>;
         post?: Array<Script>;
@@ -43,6 +47,8 @@ export interface ScriptConfig {
         pre?: Array<Script>;
         post?: Array<Script>;
     };
+    // The text of each script by its file name. Checking a job fills this in, so its workers don't need the files.
+    files?: Record<string, string>;
 }
 
 // What a worker shows about a task, besides the work itself.
@@ -54,10 +60,16 @@ export interface TaskOrigin {
     run: number;
 }
 
+// What a script can read by name. One that doesn't apply is an empty text.
+export type ScriptVariables = Record<'EVENT' | 'WHEN' | 'SEED' | 'WIDTH' | 'HEIGHT' | 'PADDING' | 'FRAMERATE' | 'COUNT' | 'FRAME', string>;
+
 export interface ScriptExec {
     // What it runs for, such as "seed frame 57". Empty when that is the whole job.
     label: string;
-    script: Script;
+    // Its file name, such as "encode.sh".
+    name: string;
+    text: string;
+    args: Array<string>;
+    variables: ScriptVariables;
     execPath: string;
-    args?: Array<string>;
 }
