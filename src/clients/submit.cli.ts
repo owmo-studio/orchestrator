@@ -7,8 +7,8 @@ import {parseArgs, styleText} from 'util';
 import {v4 as uuidv4} from 'uuid';
 import {getEnvironment} from '../common/environment';
 import {getMinimumPadding, parseFrameRanges} from '../common/frameRanges';
-import {doesDirectoryExist, getDirectoryDateString, makeHashStringUsingPRNG} from '../common/helpers';
-import {getOutputRoot, listProjects} from '../common/outputRoot';
+import {doesDirectoryExist, makeHashStringUsingPRNG} from '../common/helpers';
+import {findFreeFolder, getOutputRoot, listProjects, makeLabel} from '../common/outputRoot';
 import {getTemporalAddress, MissingSettingError} from '../common/temporalAddress';
 import type {ScriptConfig} from '../interfaces';
 import {checkJob, findFrameProblems, findSeedProblems, findURLProblems, InvalidJobError, readJobFile} from '../jobs/jobFile';
@@ -42,7 +42,7 @@ async function run() {
     const orchestrator = await Orchestrator.connect(address);
     try {
         const id = uuidv4();
-        const definition = fromFile ?? (await askForJob(id));
+        const definition = fromFile ?? (await askForJob(id, orchestrator));
         console.log(`\n${describeJob(definition, environment, address)}\n`);
         if (hasJob(definition.outputPath)) {
             console.log(`${styleText('yellow', 'This output folder already has a job. Files with the same name will be replaced.')}\n`);
@@ -59,7 +59,7 @@ function hasJob(outputPath: string): boolean {
     return fs.existsSync(path.join(outputPath, 'job.json'));
 }
 
-async function askForJob(id: string): Promise<JobDefinition> {
+async function askForJob(id: string, orchestrator: Orchestrator): Promise<JobDefinition> {
     const goal = await select({
         message: 'What do you want to do?',
         choices: [
@@ -81,13 +81,13 @@ async function askForJob(id: string): Promise<JobDefinition> {
         validate: url => answer(findURLProblems(url)),
     });
 
-    const folder = await askForFolder();
-    const label = await input({
+    const project = await askForFolder();
+    const labelText = await input({
         message: 'Label:',
         required: true,
-        validate: label => /^[a-zA-Z0-9-]+$/.test(label) || 'Use only letters, numbers and -',
+        validate: text => /^[a-z0-9-]+$/.test(makeLabel(text)) || 'Use only letters, numbers, spaces and dashes',
     });
-    const outputPath = path.join(folder, [getDirectoryDateString(), label, id].join('__'));
+    const label = makeLabel(labelText);
 
     const perSeedDirectory =
         type === 'sequences' &&
@@ -169,6 +169,16 @@ async function askForJob(id: string): Promise<JobDefinition> {
         ],
         default: 'normal',
     });
+
+    // An open job's folder counts too, because it's only made once the job starts.
+    const openFolders = new Set((await orchestrator.listJobs()).map(job => job.outputPath));
+    const taken: Array<string> = [];
+    const outputPath = findFreeFolder(project, label, folder => {
+        const isTaken = fs.existsSync(folder) || openFolders.has(folder);
+        if (isTaken) taken.push(path.basename(folder));
+        return isTaken;
+    });
+    if (taken.length > 0) console.log(`\n${taken.at(-1)} is taken, so this job goes to ${path.basename(outputPath)}.`);
 
     // The same check as a file, so both give the same job.
     return checkJob({

@@ -60,7 +60,9 @@ serverTest('a job runs its folders, scripts and frames in order', {}, async lab 
     assert.deepEqual(lab.fullLog.slice(0, 3), [`folder ${OUTPUT_PATH}`, 'w1.sh', `folder ${OUTPUT_PATH}/a`]);
     assert.deepEqual(lab.fullLog.slice(-2), ['encode.sh', 'w2.sh']);
     assert.equal(lab.fullLog.length, 11);
-    assert.deepEqual(lab.folders, [{path: OUTPUT_PATH, jobFile: {format: 2, ...checkJob(definition)}}, {path: `${OUTPUT_PATH}/a`}]);
+    const {submittedAt} = lab.folders[0].jobFile;
+    assert.ok(Date.parse(submittedAt) > 0);
+    assert.deepEqual(lab.folders, [{path: OUTPUT_PATH, jobFile: {format: 2, id, submittedAt, ...checkJob(definition)}}, {path: `${OUTPUT_PATH}/a`}]);
     assert.equal(received['a/1'].timeout, 2 * 60 * 1000);
     const job = await lab.orchestrator.getJob(id);
     assert.deepEqual(job.frames, {total: 3, waiting: 0, active: 0, failing: 0, skipped: 0, done: 3});
