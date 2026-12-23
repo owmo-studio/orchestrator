@@ -7,6 +7,7 @@ import {
     getExternalWorkflowHandle,
     isCancellation,
     proxyActivities,
+    setHandler,
     sleep,
     TimeoutFailure,
     type ActivityOptions,
@@ -24,7 +25,7 @@ import {
     WORKER_STOPPED,
 } from '../constants';
 import type {RenderFrame, ScriptExec, TaskOrigin} from '../interfaces';
-import {taskEnded, taskFailed, type TaskEnded} from '../jobs/messages';
+import {releaseRequested, taskEnded, taskFailed, type TaskEnded} from '../jobs/messages';
 import {getMachineFromIdentity} from '../common/identity';
 import type {JobFile, TaskFailure, TaskResult} from '../jobs/types';
 import {isHistoryLong} from './history';
@@ -42,53 +43,61 @@ export interface TaskInput {
     // Workers take lower numbers first.
     priorityKey: number;
     work: Work;
-    // Runs used before the task continued in a new workflow run.
+    // Runs used before this workflow started.
     runs?: number;
 }
 
 // Runs one task of a job. It is separate from the job, so the job can start afresh while long tasks run.
 export async function task(input: TaskInput): Promise<void> {
-    const {jobId, jobName, id, start, priorityKey, work} = input;
+    const {jobId, jobName, id, start, priorityKey} = input;
     const job = getExternalWorkflowHandle(jobId);
     // A job that is gone has nobody to tell.
     const end = (ending: TaskEnded) => CancellationScope.nonCancellable(() => job.signal(taskEnded, ending)).catch(() => {});
 
     let runs = input.runs ?? 0;
     let handedBack = 0;
-    for (;;) {
-        // Machines that hand a task back many times would otherwise fill its history.
-        if (isHistoryLong()) await continueAsNew<typeof task>({...input, runs});
-        try {
-            const result = await run(work, priorityKey, {jobName, run: runs + 1});
-            await end({id, start, runs: runs + 1, outcome: 'finished', result});
-            return;
-        } catch (err) {
-            if (isCancellation(err)) {
-                await end({id, start, runs, outcome: 'cancelled'});
-                throw err;
-            }
-            const type = getFailureType(err);
-            if (type === WORKER_STOPPED) continue;
-            const failure = describeFailure(err);
-            if (type === DRIVE_MISSING) {
-                handedBack++;
-            } else {
-                handedBack = 0;
-                runs++;
-            }
-            if (runs >= MAX_RUNS) {
-                await end({id, start, runs, outcome: 'suspended', failure});
+    let isReleased = false;
+    const work = new CancellationScope();
+    setHandler(releaseRequested, () => {
+        isReleased = true;
+        work.cancel();
+    });
+    try {
+        await work.run(runUntilDone);
+    } catch (err) {
+        if (!isCancellation(err)) throw err;
+        await end({id, start, runs, outcome: isReleased ? 'released' : 'cancelled'});
+        if (!isReleased) throw err;
+    }
+
+    async function runUntilDone() {
+        for (;;) {
+            // Machines that hand a task back many times would otherwise fill its history.
+            if (isHistoryLong()) await continueAsNew<typeof task>({...input, runs});
+            try {
+                const result = await run(input.work, priorityKey, {jobName, run: runs + 1});
+                await end({id, start, runs: runs + 1, outcome: 'finished', result});
                 return;
+            } catch (err) {
+                if (isCancellation(err)) throw err;
+                const type = getFailureType(err);
+                if (type === WORKER_STOPPED) continue;
+                const failure = describeFailure(err);
+                if (type === DRIVE_MISSING) {
+                    handedBack++;
+                } else {
+                    handedBack = 0;
+                    runs++;
+                }
+                if (runs >= MAX_RUNS) {
+                    await end({id, start, runs, outcome: 'suspended', failure});
+                    return;
+                }
+                // Says once what the task is waiting for, however often it's handed back.
+                if (handedBack <= 1) await job.signal(taskFailed, {id, start, runs, failure}).catch(() => {});
             }
-            // Says once what the task is waiting for, however often it's handed back.
-            if (handedBack <= 1) await job.signal(taskFailed, {id, start, runs, failure}).catch(() => {});
-        }
-        try {
             // Another machine may see the drive, or it may take hours to come back.
             await sleep(handedBack > 0 ? Math.min(FIRST_DRIVE_DELAY_MS * 2 ** (handedBack - 1), MAX_DRIVE_DELAY_MS) : RETRY_DELAY);
-        } catch (err) {
-            await end({id, start, runs, outcome: 'cancelled'});
-            throw err;
         }
     }
 }

@@ -20,6 +20,7 @@ The plain commands are for production. Add `:test` to all of them for a test:
 | Start a worker   | `npm run worker`                                           | `npm run worker:test`       |
 | Submit a job     | `npm run submit`                                           | `npm run submit:test`       |
 | See the jobs     | `npm run jobs`                                             | `npm run jobs:test`         |
+| Flush the queue  | `npm run flush`                                            | `npm run flush:test`        |
 | Files go to      | `OUTPUT_ROOT_PATH` in `.env`                               | `out/` in this repo         |
 | Jobs             | Saved in a database, with daily backups                    | Gone when the server stops  |
 | Port and web UI  | 7233, http://localhost:8080                                | 7234, http://localhost:8234 |
@@ -120,7 +121,7 @@ After a crash, or after losing contact with the server, a task waits up to 5 min
 | `npm run jobs -- skip <job> [task …]`  | Carries on without them. This is final                             |
 | `npm run jobs -- cancel <job>`         | Stops the job for good, and keeps the files it finished            |
 | `npm run jobs -- pause <job>`          | Finishes what has started and starts nothing more, until `resume`  |
-| `npm run jobs -- priority <job> high`  | Changes the priority to `high`, `normal` or `low`                  |
+| `npm run jobs -- priority <job> high`  | Changes the priority: `urgent`, `high`, `normal` or `low`          |
 | `npm run jobs -- workers`              | Lists every worker, what it's doing and what it's waiting for      |
 
 For plain data in scripts, use `npm run -s jobs -- list --json`.
@@ -152,7 +153,7 @@ Leave out `sequence` for one still frame per seed. These settings are optional:
 
 | Setting                     | Meaning                                                                  | Otherwise                |
 | --------------------------- | ------------------------------------------------------------------------ | ------------------------ |
-| `priority`                  | `high`, `normal` or `low`                                                | `normal`                 |
+| `priority`                  | `urgent`, `high`, `normal` or `low`                                      | `normal`                 |
 | `captureType`               | `capture` or `captureHeavy`                                              | `capture`                |
 | `randomSeeds`               | How many random seeds to make, instead of `seeds`                        |                          |
 | `frameTimeLimitMinutes`     | Stops a frame that takes longer, and counts it as a failed run           | 8 hours, or 24 for heavy |
@@ -173,7 +174,24 @@ A machine that crashes or loses contact uses up a run. Stopping a worker doesn't
 
 ### What runs next
 
+| Priority | Use it for                      | When it runs                         |
+| -------- | ------------------------------- | ------------------------------------ |
+| `urgent` | Work you need as soon as it can | Before every other job               |
+| `high`   | Work you need before the rest   | Before every `normal` and `low` job  |
+| `normal` | Everyday work                   | In the order submitted               |
+| `low`    | Work you'll look at later       | Only while no other job has work due |
+
 Up to 10 tasks of each type (`capture`, `captureHeavy`, `script`) are handed to workers at a time, across all jobs. Each free spot goes to the job with the highest priority, then the one submitted first. A job hands out all of one sequence's frames before the next sequence starts. The limit is `POOL_SIZE` in [`constants.ts`](src/constants.ts).
+
+A new job waits for a spot if all 10 are taken, even if it's urgent. To let it in sooner, flush the queue after you submit it:
+
+```bash
+npm run flush
+```
+
+This takes back the spot of every task that no worker has started, and gives the spots out again by priority. Running work carries on, and the next free worker takes the most important task. Flush after raising a job's priority too. If a job has scripts that run before its frames, flush once they're done, because only tasks that can start now get a spot.
+
+If you can't wait for a worker to finish, flush first, then press Ctrl+C twice on a worker and start it again. The work it dropped keeps its spot and starts over later.
 
 ### In code
 

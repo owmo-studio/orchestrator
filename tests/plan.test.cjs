@@ -235,7 +235,7 @@ test('tasks that a worker has picked up are listed as running', () => {
 
 test('frames that were stopped by a cancel are not counted as active', () => {
     const plan = openPlan(defineJob());
-    for (const {id} of takeAll(plan, 'capture')) plan.release(id);
+    for (const {id} of takeAll(plan, 'capture')) plan.release(id, 0);
     assert.deepEqual(plan.countFrames(), {total: 3, waiting: 3, active: 0, suspended: 0, skipped: 0, done: 0});
 });
 

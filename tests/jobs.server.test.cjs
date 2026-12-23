@@ -290,6 +290,66 @@ serverTest('a job can change priority while it waits', {workers: {capture: 1}}, 
     assertHandedOutBefore(order, 'third', 'second');
 });
 
+serverTest('a flush gives a job submitted just now the next spots, and leaves running work alone', {workers: {capture: 1}}, async lab => {
+    const hold = gate();
+    lab.run = () => hold.opened;
+    assert.deepEqual(await lab.orchestrator.flush(), {released: 0, given: []});
+    const older = await lab.orchestrator.submit(defineJob({name: 'older', seeds: ['older'], sequence: frames(20)}));
+    await lab.waitFor(older, job => job.active.length === 10 && lab.running === 1);
+    const urgent = await lab.orchestrator.submit(defineJob({name: 'urgent', seeds: ['urgent'], priority: 'urgent', sequence: frames(3)}));
+    // Its folder may not be there yet.
+    assert.deepEqual(await lab.orchestrator.flush(), {
+        released: 9,
+        given: [
+            {id: urgent, name: 'urgent', priority: 'urgent', tasks: 3},
+            {id: older, name: 'older', priority: 'normal', tasks: 6},
+        ],
+    });
+    assert.deepEqual([lab.running, lab.log.length], [1, 1]);
+    hold.open();
+    await lab.waitFor(older, job => job.status === 'done');
+    assert.deepEqual(
+        lab.log.map(entry => entry.split('/')[0]),
+        ['older', 'urgent', 'urgent', 'urgent', ...Array(19).fill('older')],
+    );
+    assert.equal(new Set(lab.log).size, 23, 'every frame ran once');
+});
+
+serverTest('a flushed task keeps its count of runs', {workers: {capture: 1}}, async lab => {
+    const hold = gate();
+    let first;
+    lab.run = async id => {
+        if (first) return hold.opened;
+        first = id;
+        throw new Error('blip');
+    };
+    const id = await lab.orchestrator.submit(defineJob({sequence: frames(2)}));
+    await lab.waitFor(id, () => lab.log.length === 2);
+    assert.equal((await lab.orchestrator.flush()).released, 1);
+    hold.open();
+    await lab.waitFor(id, job => job.status === 'done');
+    const {tasks} = await lab.orchestrator.listTasks(id, {states: ['done'], sequence: 1});
+    const runs = tasks.filter(task => task.kind === 'capture').map(task => [`a/${task.frame}`, task.runs]);
+    assert.deepEqual(new Map(runs).get(first), 2);
+});
+
+serverTest('flushing while tasks start and finish loses none of them', {workers: {capture: 5}}, async lab => {
+    lab.run = () => new Promise(resolve => setTimeout(resolve, 60));
+    const ids = [];
+    for (const priority of ['low', 'normal', 'urgent']) {
+        ids.push(await lab.orchestrator.submit(defineJob({seeds: [priority], priority, sequence: frames(40)})));
+        await lab.orchestrator.flush();
+    }
+    for (let i = 0; i < 3; i++) await lab.orchestrator.flush();
+    for (const id of ids) {
+        await lab.waitFor(id, job => job.status === 'done');
+        const {tasks} = await lab.orchestrator.listTasks(id, {states: ['done'], sequence: 1, limit: 100});
+        const captures = tasks.filter(task => task.kind === 'capture');
+        assert.deepEqual([captures.length, new Set(captures.map(task => task.runs))], [40, new Set([1])]);
+    }
+    await lab.checkHistories();
+});
+
 serverTest('a paused job finishes what it started and nothing more, until it is resumed', {workers: {capture: 2}}, async lab => {
     const hold = gate();
     lab.run = () => hold.opened;

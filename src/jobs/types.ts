@@ -1,7 +1,7 @@
 // Plain data that describes jobs. The terminal commands use it now, and a UI can use the same shapes.
 import type {CaptureType, JobType, ScriptConfig} from '../interfaces';
 
-export const PRIORITIES = ['high', 'normal', 'low'] as const;
+export const PRIORITIES = ['urgent', 'high', 'normal', 'low'] as const;
 export type Priority = (typeof PRIORITIES)[number];
 
 export interface JobDefinition {
@@ -163,6 +163,14 @@ export interface WorkerInfo {
     limits: Record<JobType, number>;
     version: string;
     startedAt: string;
+}
+
+// What flushing the queue did.
+export interface FlushResult {
+    // How many waiting tasks gave up their spot.
+    released: number;
+    // The jobs that got those spots, in the order they run.
+    given: Array<{id: string; name: string; priority: Priority; tasks: number}>;
 }
 
 export interface WorkerStatus extends WorkerInfo, WorkerReport {

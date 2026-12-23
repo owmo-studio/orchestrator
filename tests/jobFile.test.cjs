@@ -72,7 +72,7 @@ test('every mistake is listed at once, and each only once', () => {
     const mistakes = {
         ...file({
             name: ' ',
-            priority: 'urgent',
+            priority: 'highest',
             outputPath: path.join(root, 'missing', 'job'),
             seeds: ['a', 'A', 'b/c', 1234, 'x'.repeat(201)],
             sequence: {frames: '9-2', fps: 0, padding: 'x', colour: 'red'},
@@ -88,7 +88,7 @@ test('every mistake is listed at once, and each only once', () => {
     const problems = problemsOf(() => checkJobFile(mistakes));
     const expected = [
         '"name" must be a text',
-        '"priority" must be "high" or "normal" or "low"',
+        '"priority" must be "urgent" or "high" or "normal" or "low"',
         '"width" must be a whole number, 1 or more',
         '"height" must be a whole number, 1 or more',
         '"frameTimeLimitMinutes" can be up to 480 for "capture"',

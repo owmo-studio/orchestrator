@@ -21,12 +21,21 @@ function grants(allocator) {
 }
 
 test('spots go to the highest priority, then the first submitted', () => {
-    const allocator = new SpotAllocator(6, 1);
+    const allocator = new SpotAllocator(7, 1);
     allocator.report(report('newer', {capture: 5}, {submittedAt: '2030-01-02T00:00:00.000Z'}));
     allocator.report(report('low', {capture: 5}, {priority: 'low', submittedAt: '2029-01-01T00:00:00.000Z'}));
     allocator.report(report('older', {capture: 3}));
     allocator.report(report('high', {capture: 1}, {priority: 'high', submittedAt: '2030-01-03T00:00:00.000Z'}));
-    assert.deepEqual(grants(allocator), ['high capture', 'older capture', 'older capture', 'older capture', 'newer capture', 'newer capture']);
+    allocator.report(report('urgent', {capture: 1}, {priority: 'urgent', submittedAt: '2030-01-04T00:00:00.000Z'}));
+    assert.deepEqual(grants(allocator), [
+        'urgent capture',
+        'high capture',
+        'older capture',
+        'older capture',
+        'older capture',
+        'newer capture',
+        'newer capture',
+    ]);
 });
 
 test('a full pool does not hold up the others', () => {

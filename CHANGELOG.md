@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0 — 2026-12-23
+
+### Features
+
+- Jobs can be `urgent`, which runs before `high`. The others are unchanged, so existing job files still work.
+- `npm run flush` hands out the places in line again by priority, so an urgent job doesn't wait behind the 10 tasks of each type that were already lined up. Running work carries on.
+
 ## 0.12.0 — 2026-12-23
 
 ### Breaking changes
