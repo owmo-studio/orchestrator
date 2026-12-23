@@ -204,8 +204,11 @@ serverTest('a job can change priority while it waits', {workers: {capture: 1}}, 
     hold.open();
     await waitFor(async () => lab.log.length === 45, 'every frame');
     const seeds = lab.log.map(entry => entry.split('/')[0]);
-    assert.ok(seeds.lastIndexOf('third') < seeds.lastIndexOf('first'));
-    assertHandedOutBefore(seeds, 'third', 'second');
+    // Ten frames of the first job had a spot already. The urgent job goes before the rest of it.
+    let started = 0;
+    const order = seeds.map(seed => (seed === 'first' && ++started > 10 ? 'rest of first' : seed));
+    assertHandedOutBefore(order, 'third', 'rest of first');
+    assertHandedOutBefore(order, 'third', 'second');
 });
 
 serverTest('a paused job finishes what it started and nothing more, until it is resumed', {workers: {capture: 2}}, async lab => {
