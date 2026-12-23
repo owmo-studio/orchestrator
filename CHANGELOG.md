@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `npm run submit` no longer fills in an output folder, so you always choose one. `OUTPUT_ROOT_PATH` has no use any more, and can be removed from `.env`.
+
 ## 0.16.0 — 2026-12-23
 
 ### Breaking changes

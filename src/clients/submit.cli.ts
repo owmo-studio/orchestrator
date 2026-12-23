@@ -8,7 +8,6 @@ import {v4 as uuidv4} from 'uuid';
 import {getEnvironment} from '../common/environment';
 import {getMinimumPadding, parseFrameRanges} from '../common/frameRanges';
 import {doesDirectoryExist, getDirectoryDateString, makeHashStringUsingPRNG} from '../common/helpers';
-import {getOutputRoot} from '../common/outputRoot';
 import {getTemporalAddress, MissingSettingError} from '../common/temporalAddress';
 import type {ScriptConfig} from '../interfaces';
 import {checkJob, findFrameProblems, findSeedProblems, findURLProblems, InvalidJobError, readJobFile} from '../jobs/jobFile';
@@ -83,8 +82,9 @@ async function askForJob(id: string): Promise<JobDefinition> {
 
     const outputRootPath = await input({
         message: 'Output root directory path:',
-        default: getOutputRoot(),
-        validate: path => doesDirectoryExist(path),
+        required: true,
+        // Dragging a folder into the terminal adds a space after its path.
+        validate: folder => doesDirectoryExist(folder.trim()) || "This folder doesn't exist",
     });
 
     const useSubDirectory = await confirm({
@@ -93,7 +93,7 @@ async function askForJob(id: string): Promise<JobDefinition> {
     });
 
     let label = '';
-    let outputPath = path.resolve(outputRootPath);
+    let outputPath = path.resolve(outputRootPath.trim());
     if (useSubDirectory) {
         label = await input({
             message: 'Label for sub-directory (optional):',

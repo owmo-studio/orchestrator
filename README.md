@@ -22,7 +22,6 @@ The plain commands are for production. Add `:test` to all of them for a test:
 | See the jobs     | `npm run jobs`                                             | `npm run jobs:test`         |
 | Flush the queue  | `npm run flush`                                            | `npm run flush:test`        |
 | Retry everything | `npm run retry`                                            | `npm run retry:test`        |
-| Suggested output | `OUTPUT_ROOT_PATH` in `.env`                               | `out/` in this repo         |
 | Jobs             | Saved in a database, with daily backups                    | Gone when the server stops  |
 | Port and web UI  | 7233, http://localhost:8080                                | 7234, http://localhost:8234 |
 
@@ -33,7 +32,6 @@ To set up a machine for production, copy [`.env.example`](.env.example) to `.env
 | Setting            | Meaning                                                                                                |
 | ------------------ | ------------------------------------------------------------------------------------------------------ |
 | `TEMPORAL_ADDRESS` | The production server, such as `my-server.local:7233`. Required                                        |
-| `OUTPUT_ROOT_PATH` | The folder that `npm run submit` suggests for a job, such as `/Volumes/Renders`                        |
 | `SCRIPTS_PATH`     | The folder with your [scripts and sets](#prepost-scripts), for `npm run submit`. Workers don't need it |
 | `SCRIPT_TOOLS`     | Programs that scripts need, separated by commas. `ffmpeg` if left out. Empty means nothing extra       |
 
