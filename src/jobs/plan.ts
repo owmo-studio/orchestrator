@@ -1,7 +1,7 @@
 import {parseFrameRanges} from '../common/frameRanges';
 import {shorten} from '../common/text';
 import {FIRST_RETRY_WAIT_MS, MAX_FAILING, MAX_RETRY_WAIT_MS, POOL_SIZE} from '../constants';
-import type {Frame, FrameRange, Script} from '../interfaces';
+import type {Frame, FrameRange, Script, ScriptVariables} from '../interfaces';
 import {
     getExecuteQueue,
     type FrameCounts,
@@ -75,7 +75,7 @@ export interface ReadyTask {
     // Set for setup and scripts.
     directory: string;
     script?: Script;
-    scriptArgs?: Array<string>;
+    variables?: ScriptVariables;
     // Set for execute tasks.
     seed?: string;
     frame?: Frame;
@@ -424,9 +424,8 @@ export class JobPlan {
             directory: sequence === undefined ? this.definition.outputPath : this.#sequencePath(sequence),
         };
         if (step.kind === 'script') {
-            const event = frame !== undefined ? 'frame' : sequence !== undefined ? 'sequence' : 'work';
             task.script = step.script;
-            task.scriptArgs = [event, step.when, ...this.#scriptArgs(sequence, frame), ...(step.script.args ?? [])];
+            task.variables = this.#describeForScript(step.when, sequence, frame);
         }
         if (step.kind === 'execute') Object.assign(task, {seed: this.#seedOf(sequence!, frame!), frame: this.definition.sequence ? this.#frames[frame!] : 0});
         // Starting one of the last frames of a sequence can open the next one.
@@ -514,15 +513,22 @@ export class JobPlan {
         return settings?.perSeedDirectory ? `${outputPath}/${seeds[sequence]}` : outputPath;
     }
 
-    // The order and gaps are what the existing scripts expect.
-    #scriptArgs(sequence?: number, frame?: number): Array<string> {
-        if (sequence === undefined) return [];
+    #describeForScript(when: Phase, sequence?: number, frame?: number): ScriptVariables {
         const {width, height, sequence: settings} = this.definition;
-        const seed = this.#seedOf(sequence, frame ?? 0);
-        const common = [seed, `${width}`, `${height}`];
-        if (!settings) return [...common, '', '', '', ''];
-        const timing = [`${settings.padding}`, `${settings.fps}`];
-        return frame === undefined ? [...common, ...timing, `${this.#frames.length}`, ''] : [...common, ...timing, '', `${this.#frames[frame]}`];
+        const isForJob = sequence === undefined;
+        const isForFrame = frame !== undefined;
+        const timing = isForJob ? undefined : settings;
+        return {
+            EVENT: isForJob ? 'work' : isForFrame ? 'frame' : 'sequence',
+            WHEN: when,
+            SEED: isForJob ? '' : this.#seedOf(sequence, frame ?? 0),
+            WIDTH: isForJob ? '' : `${width}`,
+            HEIGHT: isForJob ? '' : `${height}`,
+            PADDING: `${timing?.padding ?? ''}`,
+            FRAMERATE: `${timing?.fps ?? ''}`,
+            COUNT: timing && !isForFrame ? `${this.#frames.length}` : '',
+            FRAME: timing && isForFrame ? `${this.#frames[frame]}` : '',
+        };
     }
 
     #idOf({chain, steps, sequence, frame}: Location): string {

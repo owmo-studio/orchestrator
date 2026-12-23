@@ -18,7 +18,7 @@ function workerLab(t, server) {
         fs.rmSync(root, {recursive: true, force: true});
     });
     const scriptPath = path.join(root, 'script.sh');
-    fs.writeFileSync(scriptPath, `cd "$1"\necho $$ >> started\nuntil [ -f finish ]; do sleep 0.1; done\necho done >> finished\n`);
+    fs.writeFileSync(scriptPath, `cd "$EXEC_DIR"\necho $$ >> started\nuntil [ -f finish ]; do sleep 0.1; done\necho done >> finished\n`);
     const read = name => (fs.existsSync(path.join(root, name)) ? fs.readFileSync(path.join(root, name), 'utf8').trim().split('\n') : []);
 
     async function startWorker(env = {}, nodeOptions = []) {
@@ -53,7 +53,7 @@ function workerLab(t, server) {
         });
         return {id, cancel: () => orchestrator.cancel(id), view: () => orchestrator.getJob(id)};
     }
-    return {orchestrator, root, read, startWorker, submit, submitUnchecked, finish: () => fs.writeFileSync(path.join(root, 'finish'), '')};
+    return {orchestrator, root, read, scriptPath, startWorker, submit, submitUnchecked, finish: () => fs.writeFileSync(path.join(root, 'finish'), '')};
 }
 
 module.exports = {START_TIMEOUT_MS, workerLab};

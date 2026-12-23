@@ -70,7 +70,10 @@ test('every task of a sequence job runs once, in order', () => {
     assert.equal(plan.isFinished, true);
 });
 
-test('scripts and frames get the folders and arguments they always had', () => {
+// What a script is told, leaving out what doesn't apply.
+const toldTo = ({variables}) => Object.fromEntries(Object.entries(variables).filter(([, value]) => value !== ''));
+
+test('scripts and frames get their folders, and scripts are told what they run for', () => {
     const plan = openPlan(
         defineJob({
             seeds: ['a'],
@@ -83,11 +86,15 @@ test('scripts and frames get the folders and arguments they always had', () => {
         tasks[task.id] = task;
         plan.finish(task.id, result);
     });
-    assert.deepEqual(tasks['pre-1'].scriptArgs, ['work', 'pre']);
+    const names = ['EVENT', 'WHEN', 'SEED', 'WIDTH', 'HEIGHT', 'PADDING', 'FRAMERATE', 'COUNT', 'FRAME'];
+    assert.deepEqual(Object.keys(tasks['pre-1'].variables), names, 'every name is there, even without a value');
+    assert.deepEqual(toldTo(tasks['pre-1']), {EVENT: 'work', WHEN: 'pre'});
     assert.equal(tasks['pre-1'].directory, OUTPUT_PATH);
-    assert.deepEqual(tasks['s1-pre-1'].scriptArgs, ['sequence', 'pre', 'a', '640', '480', '4', '24', '2', '']);
+    const common = {SEED: 'a', WIDTH: '640', HEIGHT: '480', PADDING: '4', FRAMERATE: '24'};
+    assert.deepEqual(toldTo(tasks['s1-pre-1']), {EVENT: 'sequence', WHEN: 'pre', ...common, COUNT: '2'});
     assert.equal(tasks['s1-pre-1'].directory, `${OUTPUT_PATH}/a`);
-    assert.deepEqual(tasks['s1-f6-pre-1'].scriptArgs, ['frame', 'pre', 'a', '640', '480', '4', '24', '', '6', 'x', 'y']);
+    assert.deepEqual(toldTo(tasks['s1-f6-pre-1']), {EVENT: 'frame', WHEN: 'pre', ...common, FRAME: '6'});
+    assert.deepEqual(tasks['s1-f6-pre-1'].script.args, ['x', 'y']);
     assert.equal(tasks['s1-f6'].frame, 6);
     assert.equal(tasks['s1-f6'].directory, `${OUTPUT_PATH}/a`);
 
@@ -98,7 +105,8 @@ test('scripts and frames get the folders and arguments they always had', () => {
         stills.finish(task.id, result);
     });
     assert.deepEqual(stillTasks.map(({id}) => id).sort(), ['f1', 'f1-post-1', 'f2', 'f2-post-1']);
-    assert.deepEqual(stillTasks.find(({id}) => id === 'f2-post-1').scriptArgs, ['frame', 'post', 'b', '640', '480', '', '', '', '']);
+    const still = stillTasks.find(({id}) => id === 'f2-post-1');
+    assert.deepEqual(toldTo(still), {EVENT: 'frame', WHEN: 'post', SEED: 'b', WIDTH: '640', HEIGHT: '480'});
     assert.equal(stills.listTasks().tasks.find(({id}) => id === 'f2').outputPath, `${OUTPUT_PATH}/b.png`);
 });
 

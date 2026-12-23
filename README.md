@@ -30,11 +30,12 @@ A worker shows which one it's for when it starts, and in its terminal tab. Submi
 
 To set up a machine for production, copy [`.env.example`](.env.example) to `.env` and fill it in. Without it, the production commands stop with an error. The test commands need no settings.
 
-| Setting            | Meaning                                                                                          |
-| ------------------ | ------------------------------------------------------------------------------------------------ |
-| `TEMPORAL_ADDRESS` | The production server, such as `my-server.local:7233`. Required                                  |
-| `OUTPUT_ROOT_PATH` | The folder that `npm run submit` suggests for a job, such as `/Volumes/Renders`                  |
-| `SCRIPT_TOOLS`     | Programs that scripts need, separated by commas. `ffmpeg` if left out. Empty means nothing extra |
+| Setting            | Meaning                                                                                                |
+| ------------------ | ------------------------------------------------------------------------------------------------------ |
+| `TEMPORAL_ADDRESS` | The production server, such as `my-server.local:7233`. Required                                        |
+| `OUTPUT_ROOT_PATH` | The folder that `npm run submit` suggests for a job, such as `/Volumes/Renders`                        |
+| `SCRIPTS_PATH`     | The folder with your [scripts and sets](#prepost-scripts), for `npm run submit`. Workers don't need it |
+| `SCRIPT_TOOLS`     | Programs that scripts need, separated by commas. `ffmpeg` if left out. Empty means nothing extra       |
 
 ## Workers
 
@@ -166,18 +167,52 @@ Everything that is wrong with a file is listed at once, and nothing is submitted
 
 Leave out `sequence` for one still frame per seed. These settings are optional:
 
-| Setting                     | Meaning                                                                  | Otherwise                      |
-| --------------------------- | ------------------------------------------------------------------------ | ------------------------------ |
-| `priority`                  | `urgent`, `high`, `normal` or `low`                                      | `normal`                       |
-| `tag`                       | `general` or `dedicated`: which workers can run its frames               | `general`                      |
-| `randomSeeds`               | How many random seeds to make, instead of `seeds`                        |                                |
-| `frameTimeLimitMinutes`     | Stops a frame that takes longer, and counts it as failed. 1,439 at most  | 8 hours, or 24 for `dedicated` |
-| `scripts`                   | Scripts to run before and after, in the same form as the pre/post config | None                           |
-| `sequence.padding`          | Digits in the frame numbers                                              | Fits the highest frame         |
-| `sequence.perSeedDirectory` | Gives each seed its own folder                                           | `true`                         |
-| `renderer.devicePixelRatio` | Pixels rendered for each pixel of the page                               | 1                              |
+| Setting                     | Meaning                                                                        | Otherwise                      |
+| --------------------------- | ------------------------------------------------------------------------------ | ------------------------------ |
+| `priority`                  | `urgent`, `high`, `normal` or `low`                                            | `normal`                       |
+| `tag`                       | `general` or `dedicated`: which workers can run its frames                     | `general`                      |
+| `randomSeeds`               | How many random seeds to make, instead of `seeds`                              |                                |
+| `frameTimeLimitMinutes`     | Stops a frame that takes longer, and counts it as failed. 1,439 at most        | 8 hours, or 24 for `dedicated` |
+| `scripts`                   | [Scripts](#prepost-scripts) to run before and after, in the same form as a set | None                           |
+| `sequence.padding`          | Digits in the frame numbers                                                    | Fits the highest frame         |
+| `sequence.perSeedDirectory` | Gives each seed its own folder                                                 | `true`                         |
+| `renderer.devicePixelRatio` | Pixels rendered for each pixel of the page                                     | 1                              |
 
 The last part of `outputPath` is created if needed. If it exists, files with the same name are replaced.
+
+### Pre/post scripts
+
+A job can run bash scripts before (`pre`) and after (`post`) each frame, each sequence and the whole job (`work`). A set is a JSON file that names them:
+
+```json
+{
+    "name": "MP4",
+    "description": "Encodes each sequence",
+    "sequence": {
+        "post": [{"path": "../scripts/encode.sh", "args": ["mp4", "20"]}]
+    }
+}
+```
+
+`npm run submit` lists the sets in the `configurations` folder of `SCRIPTS_PATH`. Paths start from the set's own folder. Scripts in a list run one after another.
+
+**A job takes a copy of its scripts when you submit it.** Every worker runs that copy, and `job.json` has it under `files`, so running the job again uses the same scripts. To use a newer script instead, change its `path` in `job.json` to the file.
+
+A script's options from `args` are `$1`, `$2` and so on. It can read these by name, and one that doesn't apply is empty:
+
+| Variable                                 | Meaning                                                                     |
+| ---------------------------------------- | --------------------------------------------------------------------------- |
+| `EXEC_DIR`                               | The folder with the files                                                   |
+| `TEMP_DIR`                               | An empty folder for temporary files, on the worker's own disk. It's removed |
+| `EVENT`, `WHEN`                          | `frame`, `sequence` or `work`, and `pre` or `post`                          |
+| `SEED`, `WIDTH`, `HEIGHT`                | For frames and sequences                                                    |
+| `PADDING`, `FRAMERATE`, `COUNT`, `FRAME` | For sequences and their frames. `COUNT` is for the whole sequence only      |
+
+- It stops at the first command that fails, and the task then counts as failed.
+- It can't load files from its own folder, because only the script itself goes with the job. A job's scripts can be up to 100 KB together.
+- The programs it uses have to be on every machine that runs scripts. List them in `SCRIPT_TOOLS`.
+
+[`templates/script-bash.sh`](templates/script-bash.sh) is a start for a new one.
 
 ### When something fails
 

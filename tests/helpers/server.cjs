@@ -64,7 +64,7 @@ async function openLab(
     }
     const fakes = {
         snapshotCanvasArchiveDownloads: (params, origin) => fake(`${params.seed}/${params.frame.index}`, params, origin, () => [{waitingFor: lab.waitingFor}]),
-        executeScript: (params, origin) => fake(params.script.path, params, origin),
+        executeScript: (params, origin) => fake(params.name, params, origin),
         // `run` doesn't apply to folders.
         makeOutputDirectory: async params => {
             fullLog.push(`folder ${params.path}`);

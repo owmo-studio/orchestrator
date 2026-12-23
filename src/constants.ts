@@ -40,6 +40,8 @@ export const MAX_SETUP_ACTIVITIES = 5;
 export const MAX_SEEDS = 10_000;
 export const MAX_SEQUENCES = 2000;
 export const MAX_FRAMES = 1_000_000;
+// In bytes, for all of a job's scripts together. Each script task holds a copy of its own script too.
+export const MAX_SCRIPTS_SIZE = 100_000;
 // These keep file names, such as <seed>.<frame>.png, within the 255 characters a drive allows.
 export const MAX_SEED_LENGTH = 200;
 export const MAX_PADDING = 20;

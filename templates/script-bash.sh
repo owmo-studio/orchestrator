@@ -1,38 +1,11 @@
-#!/bin/bash
+#!/bin/bash -e
 
-cleanup() {
-    local exit_code=$1
-    rm -rf "$TEMP_DIR"
-    pkill -P $$
-    exit $exit_code
-}
-trap 'cleanup $?' SIGINT SIGTERM ERR
+# Options from "args" in the set
+EXT="$1"
 
-TEMP_DIR=$(mktemp -d)
+echo "Runs $WHEN a $EVENT, in $EXEC_DIR"
+echo "Seed $SEED, frame $FRAME, $WIDTH x $HEIGHT"
 
-if [ "$#" -lt 1 ]; then
-    echo "ERROR: absolute path to execute is required" >&2
-    echo "usage: $0 <exec_path> [<args>]" >&2
-    exit 1
-fi
-
-EXEC_DIR="$1"
-shift #Remove EXEC_DIR from list of arguments
-
-# Check if EXEC_DIR is an absolute path
-if [[ "$EXEC_DIR" != /* ]]; then
-    echo "ERROR: $EXEC_DIR is not an absolute path" >&2
-    exit 1
-fi
-
-# Check if EXEC_DIR is a directory
-if [ ! -d "$EXEC_DIR" ]; then
-    echo "ERROR: $EXEC_DIR is not a directory" >&2
-    exit 1
-fi
-
-ARGS=("$@")
-
-for i in "${!ARGS[@]}"; do
-    echo "ARG $i: ${ARGS[$i]}"
-done
+# Write to TEMP_DIR first, so a script that fails halfway leaves no half a file behind
+cp "$EXEC_DIR/$SEED.png" "$TEMP_DIR/copy.$EXT"
+mv -f "$TEMP_DIR/copy.$EXT" "$EXEC_DIR/$SEED-copy.$EXT"

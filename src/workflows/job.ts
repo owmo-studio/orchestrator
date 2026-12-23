@@ -35,6 +35,7 @@ import {
 } from '../jobs/messages';
 import {JobPlan, type PlanState, type ReadyTask} from '../jobs/plan';
 import {JOB_FILE_FORMAT} from '../jobs/types';
+import type {ScriptVariables} from '../interfaces';
 import type {JobDefinition, JobDetails, JobStatus, JobSummary, Pool, Priority, TaskFailure} from '../jobs/types';
 import {isHistoryLong} from './history';
 import {task, type Work} from './task';
@@ -307,16 +308,17 @@ function endedOutside(how: string): TaskFailure {
     return {message: `This task was ${how} outside the Orchestrator`, machine: null, failedAt: Date.now()};
 }
 
-// What a script runs for, from the arguments it gets.
-function describeScope([event, , seed, , , , , , frame]: Array<string>): string {
-    if (event === 'work') return '';
-    return event === 'frame' && frame ? `${seed} frame ${frame}` : seed;
+// What a script runs for.
+function describeScope({EVENT, SEED, FRAME}: ScriptVariables): string {
+    return EVENT === 'frame' && FRAME ? `${SEED} frame ${FRAME}` : SEED;
 }
 
-function describeWork(definition: JobDefinition, jobId: string, {kind, directory, script, scriptArgs, seed, frame, isJobTask}: ReadyTask): Work {
+function describeWork(definition: JobDefinition, jobId: string, {kind, directory, script, variables, seed, frame, isJobTask}: ReadyTask): Work {
     if (kind === 'setup') return {kind, params: {path: directory, ...(isJobTask && {jobFile: {format: JOB_FILE_FORMAT, ...definition}})}};
     if (kind === 'script') {
-        return {kind, params: {label: describeScope(scriptArgs!), script: script!, execPath: directory, args: scriptArgs}};
+        const {path: name, args = []} = script!;
+        const text = definition.scripts!.files![name];
+        return {kind, params: {label: describeScope(variables!), name, text, args, variables: variables!, execPath: directory}};
     }
     const {tag, width, height, frameTimeLimitMinutes, renderer, sequence} = definition;
     return {

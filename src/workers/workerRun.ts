@@ -18,7 +18,7 @@ interface WorkerRecord {
     startedAt: string;
 }
 
-// A worker's own folder on the local disk. It holds Chrome profiles and unfinished captures, and records the
+// A worker's own folder on the local disk. It holds Chrome profiles, unfinished captures and copies of scripts, and records the
 // scripts and partial copies in use, so that the next worker to start on this machine can clear up after a crash.
 export class WorkerRun {
     static #current: WorkerRun | undefined;
@@ -56,6 +56,11 @@ export class WorkerRun {
 
     makeCaptureDirectory(): string {
         return fs.mkdtempSync(path.join(this.path, 'capture-'));
+    }
+
+    // For one run of a script and its temporary files.
+    makeScriptDirectory(): string {
+        return fs.mkdtempSync(path.join(this.path, 'script-'));
     }
 
     // Returns the name to copy a file under until it's complete.

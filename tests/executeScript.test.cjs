@@ -13,21 +13,44 @@ const {isRunning, until} = require('./helpers/until.cjs');
 function fixture(t, body) {
     const execPath = fs.mkdtempSync(path.join(os.tmpdir(), 'owmo-script-test-'));
     t.after(() => fs.rmSync(execPath, {recursive: true, force: true}));
-    const scriptPath = path.join(execPath, 'test.sh');
-    fs.writeFileSync(scriptPath, `#!/bin/bash\ncd "$1"\n${body}\n`);
     const logs = [];
     t.mock.method(console, 'log', message => logs.push(message));
     const env = new MockActivityEnvironment();
-    const start = args => env.run(executeScript, {label: 'seed', script: {path: scriptPath}, execPath, args}, ORIGIN);
+    const script = {label: 'seed', name: 'test.sh', text: `cd "$EXEC_DIR"\n${body}\n`, execPath};
+    const start = ({args = [], variables = {}} = {}) => env.run(executeScript, {...script, args, variables}, ORIGIN);
     const readPid = name => until(() => fs.existsSync(path.join(execPath, name)) && Number(fs.readFileSync(path.join(execPath, name), 'utf8')));
     return {env, execPath, logs, readPid, start};
 }
 
-test('a script gets its folder and arguments, and no input', async t => {
-    const f = fixture(t, 'cat > input.txt; printf "%s|" "$@" > args.txt');
-    await f.start(['frame', 'post']);
-    assert.equal(fs.readFileSync(path.join(f.execPath, 'args.txt'), 'utf8'), `${f.execPath}|frame|post|`);
-    assert.equal(fs.readFileSync(path.join(f.execPath, 'input.txt'), 'utf8'), '');
+test('a script gets its options, what it runs for and two folders, and no input', async t => {
+    process.env.FRAME = 'from the worker';
+    t.after(() => delete process.env.FRAME);
+    const f = fixture(t, 'cat > input.txt; printf "%s|" "$@" "$SEED" "$FRAME" "$EXEC_DIR" "$TEMP_DIR" > told.txt; ls -A "$TEMP_DIR" > temp.txt');
+    await f.start({args: ['mp4', 'two words'], variables: {SEED: 'a', FRAME: ''}});
+    const read = name => fs.readFileSync(path.join(f.execPath, name), 'utf8');
+    const [tempPath, ...told] = read('told.txt').split('|').slice(0, -1).reverse();
+    assert.deepEqual(told.reverse(), ['mp4', 'two words', 'a', '', f.execPath]);
+    assert.ok(tempPath.startsWith(WorkerRun.current.path), 'on this machine, where a crash is cleaned up');
+    assert.equal(read('temp.txt') + read('input.txt'), '');
+});
+
+test('a script stops at the first command that fails', async t => {
+    const f = fixture(t, 'false; touch went-on');
+    await assert.rejects(f.start(), /exited with code 1/);
+    assert.deepEqual(fs.readdirSync(f.execPath), []);
+});
+
+test('the copy of a script and its temporary files are gone when it ends, however it ends', async t => {
+    const listCopies = () => fs.readdirSync(WorkerRun.current.path).filter(name => name.startsWith('script-'));
+    await fixture(t, 'touch "$TEMP_DIR/big"').start();
+    await assert.rejects(fixture(t, 'touch "$TEMP_DIR/big"; exit 1').start());
+    const f = fixture(t, 'touch "$TEMP_DIR/big"; echo $$ > script; sleep 60');
+    const rejection = assert.rejects(f.start(), CancelledFailure);
+    await f.readPid('script');
+    assert.equal(listCopies().length, 1);
+    f.env.cancel();
+    await rejection;
+    assert.deepEqual(listCopies(), []);
 });
 
 test('a script shows when it starts and ends, and its output only in a failure', async t => {
