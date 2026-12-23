@@ -3,16 +3,24 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {after, test} = require('node:test');
-const {getOutputRoot} = require('../src/common/outputRoot');
+const {getOutputRoot, listProjects} = require('../src/common/outputRoot');
 const {checkChrome, checkScriptTools} = require('../src/workers/startupChecks');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'owmo-startup-test-'));
 after(() => fs.rmSync(root, {recursive: true, force: true}));
 
-test('the suggested output folder comes from the settings in production, and is in this repo for tests', () => {
+test('the output folder comes from the settings in production, and is in this repo for tests', () => {
     assert.equal(getOutputRoot({NODE_ENV: 'production'}), undefined);
     assert.equal(getOutputRoot({NODE_ENV: 'production', OUTPUT_ROOT_PATH: '/Volumes/Renders'}), '/Volumes/Renders');
     assert.equal(getOutputRoot({OUTPUT_ROOT_PATH: '/Volumes/Renders'}), path.join(__dirname, '../out'));
+});
+
+test('projects are the folders in the output folder, by name', () => {
+    const outputs = path.join(root, 'outputs');
+    for (const name of ['symbiosis', 'Entropy', '.hidden', 'entropy-2/2026_01_01__a']) fs.mkdirSync(path.join(outputs, name), {recursive: true});
+    fs.writeFileSync(path.join(outputs, 'notes.txt'), '');
+    assert.deepEqual(listProjects(outputs), ['Entropy', 'entropy-2', 'symbiosis']);
+    assert.throws(() => listProjects(path.join(root, 'none')), {code: 'ENOENT'});
 });
 
 test('Chrome must open and draw with the GPU', async () => {
