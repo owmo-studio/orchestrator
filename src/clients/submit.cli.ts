@@ -8,6 +8,7 @@ import {v4 as uuidv4} from 'uuid';
 import {getEnvironment} from '../common/environment';
 import {getMinimumPadding, parseFrameRanges} from '../common/frameRanges';
 import {doesDirectoryExist, getDirectoryDateString, makeHashStringUsingPRNG} from '../common/helpers';
+import {getOutputRoot, listProjects} from '../common/outputRoot';
 import {getTemporalAddress, MissingSettingError} from '../common/temporalAddress';
 import type {ScriptConfig} from '../interfaces';
 import {checkJob, findFrameProblems, findSeedProblems, findURLProblems, InvalidJobError, readJobFile} from '../jobs/jobFile';
@@ -80,29 +81,13 @@ async function askForJob(id: string): Promise<JobDefinition> {
         validate: url => answer(findURLProblems(url)),
     });
 
-    const outputRootPath = await input({
-        message: 'Output root directory path:',
+    const folder = await askForFolder();
+    const label = await input({
+        message: 'Label:',
         required: true,
-        // Dragging a folder into the terminal adds a space after its path.
-        validate: folder => doesDirectoryExist(folder.trim()) || "This folder doesn't exist",
+        validate: label => /^[a-zA-Z0-9-]+$/.test(label) || 'Use only letters, numbers and -',
     });
-
-    const useSubDirectory = await confirm({
-        message: 'Render to dated sub-directory?',
-        default: true,
-    });
-
-    let label = '';
-    let outputPath = path.resolve(outputRootPath.trim());
-    if (useSubDirectory) {
-        label = await input({
-            message: 'Label for sub-directory (optional):',
-            default: '',
-            required: false,
-            validate: label => label === '' || /^[a-zA-Z0-9-]+$/.test(label),
-        });
-        outputPath = path.join(outputPath, [getDirectoryDateString(), label, id].filter(Boolean).join('__'));
-    }
+    const outputPath = path.join(folder, [getDirectoryDateString(), label, id].join('__'));
 
     const perSeedDirectory =
         type === 'sequences' &&
@@ -171,7 +156,7 @@ async function askForJob(id: string): Promise<JobDefinition> {
         message: 'Job name:',
         required: true,
         validate: name => name.trim() !== '' || 'Give the job a name',
-        default: label || getDirectoryDateString(),
+        default: label,
     });
 
     const priority = await select<Priority>({
@@ -198,6 +183,36 @@ async function askForJob(id: string): Promise<JobDefinition> {
         renderer: {type: 'browser', url, devicePixelRatio},
         scripts,
     });
+}
+
+// The project's folder. The job makes a folder of its own in it.
+async function askForFolder(): Promise<string> {
+    const outputRoot = getOutputRoot();
+    const isTest = getEnvironment() === 'test';
+    const known = isTest ? [{name: 'out/ in this repo', value: outputRoot!}] : findProjects(outputRoot);
+    const choice = await select({
+        message: isTest ? 'Where should it go?' : 'Project:',
+        pageSize: 15,
+        choices: [...known, {name: 'Another folder', value: '', description: 'Type its full path'}],
+    });
+    if (choice) return choice;
+    const folder = await input({
+        message: 'Path of the folder:',
+        required: true,
+        // Dragging a folder into the terminal adds a space after its path.
+        validate: folder => doesDirectoryExist(folder.trim()) || "This folder doesn't exist",
+    });
+    return path.resolve(folder.trim());
+}
+
+function findProjects(outputRoot: string | undefined): Array<{name: string; value: string}> {
+    if (!outputRoot) return [];
+    try {
+        return listProjects(outputRoot).map(name => ({name, value: path.resolve(outputRoot, name)}));
+    } catch (err) {
+        console.log(styleText('yellow', `Could not read the projects in OUTPUT_ROOT_PATH: ${(err as Error).message}`));
+        return [];
+    }
 }
 
 async function askForFrames(sequenceCount: number) {

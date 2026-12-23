@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `npm run submit` no longer fills in an output folder, so you always choose one. `OUTPUT_ROOT_PATH` has no use any more, and can be removed from `.env`.
+- `npm run submit` asks for a project and a label instead of suggesting a folder. The projects are the folders in `OUTPUT_ROOT_PATH`, and the job makes `<date>__<label>__<job ID>` in the one you pick. It always has a label and a folder of its own now. To write to an exact folder, use a job file.
 
 ## 0.16.0 — 2026-12-23
 

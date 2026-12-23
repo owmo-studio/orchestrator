@@ -22,6 +22,7 @@ The plain commands are for production. Add `:test` to all of them for a test:
 | See the jobs     | `npm run jobs`                                             | `npm run jobs:test`         |
 | Flush the queue  | `npm run flush`                                            | `npm run flush:test`        |
 | Retry everything | `npm run retry`                                            | `npm run retry:test`        |
+| Output           | A project folder in `OUTPUT_ROOT_PATH`                     | `out/` in this repo         |
 | Jobs             | Saved in a database, with daily backups                    | Gone when the server stops  |
 | Port and web UI  | 7233, http://localhost:8080                                | 7234, http://localhost:8234 |
 
@@ -29,11 +30,12 @@ A worker shows which one it's for when it starts, and in its terminal tab. Submi
 
 To set up a machine for production, copy [`.env.example`](.env.example) to `.env` and fill it in. Without it, the production commands stop with an error. The test commands need no settings.
 
-| Setting            | Meaning                                                                                                |
-| ------------------ | ------------------------------------------------------------------------------------------------------ |
-| `TEMPORAL_ADDRESS` | The production server, such as `my-server.local:7233`. Required                                        |
-| `SCRIPTS_PATH`     | The folder with your [scripts and sets](#prepost-scripts), for `npm run submit`. Workers don't need it |
-| `SCRIPT_TOOLS`     | Programs that scripts need, separated by commas. `ffmpeg` if left out. Empty means nothing extra       |
+| Setting            | Meaning                                                                                                  |
+| ------------------ | -------------------------------------------------------------------------------------------------------- |
+| `TEMPORAL_ADDRESS` | The production server, such as `my-server.local:7233`. Required                                          |
+| `OUTPUT_ROOT_PATH` | The folder that holds a folder for each project, such as `/Volumes/Renders`. `npm run submit` lists them |
+| `SCRIPTS_PATH`     | The folder with your [scripts and sets](#prepost-scripts), for `npm run submit`. Workers don't need it   |
+| `SCRIPT_TOOLS`     | Programs that scripts need, separated by commas. `ffmpeg` if left out. Empty means nothing extra         |
 
 ## Workers
 
@@ -139,6 +141,12 @@ After a crash, or after losing contact with the server, a task waits up to 5 min
 | `npm run jobs -- workers`              | Lists every worker, what it's doing and what it's waiting for      |
 
 For plain data in scripts, use `npm run -s jobs -- list --json`.
+
+### Where files go
+
+`npm run submit` asks for a project and a label. The job then makes its own folder, `<project>/<date>__<label>__<job ID>`.
+
+The projects are the folders in `OUTPUT_ROOT_PATH`. To add one, make its folder first. You can also choose another folder by its path.
 
 ### Job files
 

@@ -14,7 +14,7 @@ Temporal, its web UI and one Postgres database, in Docker. The images are Tempor
 1. Install Docker Desktop and set it to start when you sign in. The server then comes back by itself after a restart.
 2. Run `npm run server`. The first run downloads the images and creates `server/.env` with a new database password.
 3. Copy `server/.env` somewhere safe. The database can't be opened without its password.
-4. On every machine that runs production workers, copy the repo's `.env.example` to `.env`. Set `TEMPORAL_ADDRESS` to this machine, such as `my-server.local:7233`.
+4. On every machine that runs production workers, copy the repo's `.env.example` to `.env`. Set `TEMPORAL_ADDRESS` to this machine, such as `my-server.local:7233`, and `OUTPUT_ROOT_PATH` to the folder that holds your project folders.
 
 The web UI is at http://localhost:8080. The server has no sign-in, so keep it on your home network and never open its ports to the internet.
 
