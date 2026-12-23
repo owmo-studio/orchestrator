@@ -1,5 +1,6 @@
-import {Client, Connection, WorkflowNotFoundError, WorkflowUpdateFailedError, type WorkflowExecutionInfo} from '@temporalio/client';
+import {Client, Connection, ServiceError, WorkflowNotFoundError, WorkflowUpdateFailedError, type WorkflowExecutionInfo} from '@temporalio/client';
 import {v4 as uuidv4} from 'uuid';
+import {delay} from '../common/helpers';
 import {getMachineFromIdentity} from '../common/identity';
 import {VERSION} from '../common/version';
 import {TASK_QUEUE_CORE} from '../constants';
@@ -16,6 +17,8 @@ const WORKER_TIMEOUT_MS = 10_000;
 const NO_WORKER = 'No worker answered. Start one, then try again';
 const CHANGE_NOT_CONFIRMED = 'No worker answered, so this may still happen once one starts. Check the job before you try again';
 const STARTED = 2;
+const FAILED_PRECONDITION = 9;
+const CHANGE_AGAIN_AFTER_MS = 100;
 
 type Progress = Pick<Task, 'state' | 'machine' | 'startedAt' | 'waitingFor'>;
 
@@ -145,15 +148,19 @@ export class Orchestrator {
     }
 
     async #change<T>(id: string, operation: () => Promise<T>): Promise<T> {
-        const workflow = await this.#describe(id);
-        if (workflow.status.name !== 'RUNNING') throw alreadyEnded(workflow);
-        try {
-            return await this.#ask(operation, CHANGE_NOT_CONFIRMED);
-        } catch (err) {
-            if (err instanceof WorkflowUpdateFailedError) throw new Error(err.cause?.message ?? err.message, {cause: err});
-            // It ended just now.
-            if (err instanceof WorkflowNotFoundError) throw alreadyEnded(await this.#describe(id), err);
-            throw err;
+        const deadline = Date.now() + WORKER_TIMEOUT_MS;
+        for (;;) {
+            const workflow = await this.#describe(id);
+            if (workflow.status.name !== 'RUNNING') throw alreadyEnded(workflow);
+            try {
+                return await this.#ask(operation, CHANGE_NOT_CONFIRMED);
+            } catch (err) {
+                if (err instanceof WorkflowUpdateFailedError) throw new Error(err.cause?.message ?? err.message, {cause: err});
+                // It ended just now.
+                if (err instanceof WorkflowNotFoundError) throw alreadyEnded(await this.#describe(id), err);
+                if (!isDropped(err) || Date.now() >= deadline) throw err;
+                await delay(CHANGE_AGAIN_AFTER_MS);
+            }
         }
     }
 
@@ -196,6 +203,11 @@ export class Orchestrator {
         if (!input) throw new Error(`Could not read the definition of job ${id}`);
         return input.definition;
     }
+}
+
+// The server drops a change that arrives just as the job ends. It never took effect, so it's safe to ask again.
+function isDropped(err: unknown): boolean {
+    return err instanceof ServiceError && (err.cause as {code?: number} | undefined)?.code === FAILED_PRECONDITION;
 }
 
 function alreadyEnded(workflow: Pick<WorkflowExecutionInfo, 'status' | 'memo' | 'closeTime'>, cause?: unknown): Error {
