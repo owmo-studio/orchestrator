@@ -8,6 +8,7 @@ import {logActivity} from '../common/logging';
 import {assertCompletePng} from '../common/png';
 import {Chrome} from '../capture/chrome';
 import {RenderFrame} from '../interfaces';
+import type {TaskResult} from '../jobs/types';
 import {runTask} from '../workers/runningTasks';
 import {WorkerRun} from '../workers/workerRun';
 
@@ -60,7 +61,7 @@ function pad(num: number) {
     return num < 10 ? '0' + num : num;
 }
 
-export async function snapshotCanvasArchiveDownloads(params: RenderFrame): Promise<Output> {
+export async function snapshotCanvasArchiveDownloads(params: RenderFrame): Promise<Output & TaskResult> {
     const frame = params.frame.isPadded ? ` frame ${params.frame.index}` : '';
     return runTask(`capture ${params.seed}${frame}`, signal => capture(params, signal));
 }

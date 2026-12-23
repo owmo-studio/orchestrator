@@ -5,6 +5,7 @@ import {assertDirectoryWritable, delay} from '../common/helpers';
 import {logActivity} from '../common/logging';
 import {stopProcessTree} from '../common/processGroup';
 import {ScriptExec} from '../interfaces';
+import type {TaskResult} from '../jobs/types';
 import {runTask} from '../workers/runningTasks';
 import {WorkerRun} from '../workers/workerRun';
 import {spawn} from 'child_process';
@@ -15,7 +16,7 @@ const MAX_ERROR_OUTPUT_LENGTH = 10_000;
 // How long to wait for the last output of a script that failed.
 const LAST_OUTPUT_TIMEOUT_MS = 1000;
 
-export async function executeScript(params: ScriptExec): Promise<void> {
+export async function executeScript(params: ScriptExec): Promise<TaskResult> {
     return runTask(`script ${path.basename(params.script.path)}`, signal => run(params, signal));
 }
 

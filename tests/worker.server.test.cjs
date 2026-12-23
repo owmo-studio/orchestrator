@@ -5,6 +5,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {after, before, test} = require('node:test');
+const {Orchestrator} = require('../src/jobs/orchestrator');
+const {defineJob} = require('./helpers/jobs.cjs');
 const {startServer} = require('./helpers/server.cjs');
 const {isRunning, until} = require('./helpers/until.cjs');
 
@@ -38,20 +40,12 @@ function fixture(t) {
         const exited = new Promise(resolve => worker.once('exit', (code, signal) => resolve({code, signal, at: Date.now()})));
         return {worker, exited, output: () => output};
     }
-    const submit = () =>
-        server.client.workflow.start('renderFrames', {
-            workflowId: path.basename(root),
-            taskQueue: 'core',
-            args: [
-                {
-                    uuid: 'test',
-                    captureType: 'capture',
-                    seeds: [],
-                    outputRootPath: root,
-                    scriptConfig: {work: {pre: [{path: scriptPath}]}},
-                },
-            ],
-        });
+    const orchestrator = new Orchestrator(server.client);
+    // One frame that never runs, because this worker takes only scripts.
+    async function submit() {
+        const id = await orchestrator.submit(defineJob({outputPath: root, scripts: {work: {pre: [{path: scriptPath}]}}}));
+        return {cancel: () => orchestrator.cancel(id), view: () => orchestrator.getJob(id)};
+    }
     return {root, read, startWorker, submit, finish: () => fs.writeFileSync(path.join(root, 'finish'), '')};
 }
 
@@ -71,7 +65,7 @@ test('Ctrl+C once finishes the current work, then the worker exits promptly', as
     assert.equal(code, 0, output());
     assert.ok(at - finishedAt < 4000, `took ${at - finishedAt} ms to exit`);
     assert.deepEqual([f.read('started').length, f.read('finished').length], [1, 1]);
-    await job.terminate();
+    await job.cancel();
 });
 
 test('a stop command hands the work back, and another worker takes it straight away', async t => {
@@ -88,7 +82,8 @@ test('a stop command hands the work back, and another worker takes it straight a
     await until(() => f.read('started').length === 2);
     assert.ok(Date.now() - stoppedAt < 10_000);
     f.finish();
-    await job.result();
+    await until(async () => (await job.view()).active[0]?.kind === 'capture');
+    await job.cancel();
     assert.equal(f.read('finished').length, 1);
     second.worker.kill('SIGTERM');
     await second.exited;
@@ -108,4 +103,21 @@ test('a cancelled job stops its script within seconds', async t => {
     assert.ok(Date.now() - cancelledAt < 10_000);
     worker.kill('SIGTERM');
     await exited;
+});
+
+test('a worker refuses to start while a job from another version is open, and names it', async t => {
+    const f = fixture(t);
+    const {client} = server;
+    const handle = await client.workflow.start('job', {
+        workflowId: 'old-job',
+        taskQueue: 'nobody',
+        args: [{}],
+        memo: {version: '0.0.1', summary: {name: 'left behind'}},
+    });
+    t.after(() => handle.terminate().catch(() => {}));
+    // The list of jobs can be a moment behind.
+    await until(async () => (await client.workflow.count(`WorkflowId = 'old-job'`)).count === 1);
+    const {exited, output} = await f.startWorker();
+    assert.equal((await exited).code, 1);
+    assert.match(output(), /these jobs from another version are still open:\n {2}left behind \(old-job\), from 0\.0\.1/);
 });

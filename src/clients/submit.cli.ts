@@ -1,5 +1,4 @@
 import {confirm, input, number, select} from '@inquirer/prompts';
-import {Client, Connection} from '@temporalio/client';
 import * as dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
@@ -8,24 +7,20 @@ import {v4 as uuidv4} from 'uuid';
 import {doesDirectoryExist, getDirectoryDateString, isValidURL, makeHashStringUsingPRNG} from '../common/helpers';
 import {getMinimumPadding, parseFrameRanges} from '../common/frameRanges';
 import {getTemporalAddress} from '../common/temporalAddress';
-import {RENDER_TIMEOUT_MS, TASK_QUEUE_CORE} from '../constants';
+import {RENDER_TIMEOUT_MS} from '../constants';
 import {isValidScriptConfig} from '../event-scripts/validate-config';
 import {CaptureType, ScriptConfig} from '../interfaces';
-import {exploreFrames, exploreSequences, renderFrames, renderSequences} from '../workflows';
+import {Orchestrator} from '../jobs/orchestrator';
+import type {JobDefinition, Priority} from '../jobs/types';
 
 dotenv.config({quiet: true});
 
 async function run() {
     const isProduction = process.env.NODE_ENV === 'production';
-    const address = getTemporalAddress();
 
-    const connection = await Connection.connect({address}).catch(err => {
-        throw new Error(`Could not reach the Temporal server at ${address}`, {cause: err});
-    });
+    const orchestrator = await Orchestrator.connect(getTemporalAddress());
 
     try {
-        const client = new Client({connection});
-
         let goal!: string;
         let type!: string;
 
@@ -124,6 +119,7 @@ async function run() {
                 validate: label => label === '' || /^[a-zA-Z0-9-]+$/.test(label),
             });
 
+            params['label'] = label;
             if (label !== '') {
                 subDirectory += `__${label}`;
             }
@@ -249,114 +245,57 @@ async function run() {
             default: 'capture',
         });
 
+        const name = await input({
+            message: 'Job name:',
+            required: true,
+            default: params.label || getDirectoryDateString(),
+        });
+
+        const priority = await select<Priority>({
+            message: 'Priority:',
+            choices: [
+                {name: 'high', value: 'high', description: 'Before every normal and low job'},
+                {name: 'normal', value: 'normal', description: 'In the order submitted'},
+                {name: 'low', value: 'low', description: 'After every other job'},
+            ],
+            default: 'normal',
+        });
+
         const ok = await confirm({
             message: `Confirm to submit (${captureType === 'captureHeavy' ? 'heavy' : 'ordinary'} captures):`,
         });
 
         if (!ok) return;
 
-        switch (workflow) {
-            case 'renderFrames':
-                await client.workflow.start(renderFrames, {
-                    args: [
-                        {
-                            uuid,
-                            captureType,
-                            url: params.url,
-                            seeds: params.seeds,
-                            width: params.width,
-                            height: params.height,
-                            devicePixelRatio: params.devicePixelRatio,
-                            timeout: params.timeout,
-                            outputRootPath: params.outputRootPath,
-                            subDirectory: params.subDirectory,
-                            scriptConfig: params.scriptConfig,
-                        },
-                    ],
-                    taskQueue: TASK_QUEUE_CORE,
-                    workflowId: uuid,
-                });
-                break;
-            case 'renderSequences':
-                await client.workflow.start(renderSequences, {
-                    args: [
-                        {
-                            uuid,
-                            captureType,
-                            url: params.url,
-                            seeds: params.seeds,
-                            width: params.width,
-                            height: params.height,
-                            devicePixelRatio: params.devicePixelRatio,
-                            timeout: params.timeout,
-                            outputRootPath: params.outputRootPath,
-                            sequence: {
-                                fps: params.framerate,
-                                padding: params.padding,
-                                ranges: params.frameRanges,
-                            },
-                            subDirectory: params.subDirectory,
-                            perSeedDirectory: params.perSeedDirectory,
-                            scriptConfig: params.scriptConfig,
-                        },
-                    ],
-                    taskQueue: TASK_QUEUE_CORE,
-                    workflowId: uuid,
-                });
-                break;
-            case 'exploreFrames':
-                await client.workflow.start(exploreFrames, {
-                    args: [
-                        {
-                            uuid,
-                            captureType,
-                            url: params.url,
-                            width: params.width,
-                            height: params.height,
-                            devicePixelRatio: params.devicePixelRatio,
-                            outputRootPath: params.outputRootPath,
-                            timeout: params.timeout,
-                            count: params.count,
-                            subDirectory: params.subDirectory,
-                            scriptConfig: params.scriptConfig,
-                        },
-                    ],
-                    taskQueue: TASK_QUEUE_CORE,
-                    workflowId: uuid,
-                });
-                break;
-            case 'exploreSequences':
-                await client.workflow.start(exploreSequences, {
-                    args: [
-                        {
-                            uuid,
-                            captureType,
-                            url: params.url,
-                            width: params.width,
-                            height: params.height,
-                            devicePixelRatio: params.devicePixelRatio,
-                            timeout: params.timeout,
-                            count: params.count,
-                            outputRootPath: params.outputRootPath,
-                            sequence: {
-                                fps: params.framerate,
-                                padding: params.padding,
-                                ranges: params.frameRanges,
-                            },
-                            subDirectory: params.subDirectory,
-                            perSeedDirectory: params.perSeedDirectory,
-                            scriptConfig: params.scriptConfig,
-                        },
-                    ],
-                    taskQueue: TASK_QUEUE_CORE,
-                    workflowId: uuid,
-                });
-        }
+        const definition: JobDefinition = {
+            name,
+            priority,
+            captureType,
+            outputPath: params.subDirectory ? path.join(params.outputRootPath, params.subDirectory) : params.outputRootPath,
+            createOutputDirectory: Boolean(params.subDirectory),
+            seeds: goal === 'explore' ? makeSeeds(uuid, params.count) : params.seeds,
+            sequence:
+                type === 'Sequences'
+                    ? {ranges: params.frameRanges, fps: params.framerate, padding: params.padding, perSeedDirectory: params.perSeedDirectory}
+                    : undefined,
+            width: params.width,
+            height: params.height,
+            frameTimeLimit: RENDER_TIMEOUT_MS,
+            renderer: {type: 'browser', url: params.url, devicePixelRatio: params.devicePixelRatio},
+            scripts: params.scriptConfig,
+        };
+        await orchestrator.submit(definition, uuid);
 
-        console.log(`\nWorkflow Submitted - ${uuid}\n`);
+        console.log(`\nSubmitted "${name}" - ${uuid}\n`);
     } finally {
-        await connection.close();
+        await orchestrator.close();
     }
+}
+
+// The same job ID always gives the same seeds.
+function makeSeeds(jobId: string, count: number): Array<string> {
+    const prng = seedrandom(jobId);
+    return Array.from({length: count}, () => makeHashStringUsingPRNG(prng));
 }
 
 run().catch(err => {

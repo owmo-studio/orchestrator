@@ -1,7 +1,6 @@
 export type Frame = number;
 export type CaptureType = 'capture' | 'captureHeavy';
 export type JobType = CaptureType | 'script';
-export type SeedFormat = 'hex' | 'prefixed-hex';
 
 export interface RenderFrame {
     uuid: string;
@@ -26,19 +25,6 @@ export interface FrameRange {
     end: Frame;
 }
 
-export interface Sequence {
-    ranges: Array<FrameRange>;
-    padding: number;
-    fps: number;
-}
-
-export interface Segment {
-    chunk: number;
-    frames: Array<Frame>;
-    padding: number;
-    fps: number;
-}
-
 export interface Script {
     path: string;
     args?: Array<string>;
@@ -46,16 +32,16 @@ export interface Script {
 
 export interface ScriptConfig {
     work?: {
-        pre?: Script;
-        post?: Script;
+        pre?: Array<Script>;
+        post?: Array<Script>;
     };
     sequence?: {
-        pre?: Script;
-        post?: Script;
+        pre?: Array<Script>;
+        post?: Array<Script>;
     };
     frame?: {
-        pre?: Script;
-        post?: Script;
+        pre?: Array<Script>;
+        post?: Array<Script>;
     };
 }
 
