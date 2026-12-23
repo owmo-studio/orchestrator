@@ -7,8 +7,8 @@ import {parseArgs, styleText} from 'util';
 import {v4 as uuidv4} from 'uuid';
 import {getEnvironment} from '../common/environment';
 import {getMinimumPadding, parseFrameRanges} from '../common/frameRanges';
-import {doesDirectoryExist, getDirectoryDateString, makeHashStringUsingPRNG} from '../common/helpers';
-import {getOutputRoot, listProjects} from '../common/outputRoot';
+import {doesDirectoryExist, makeHashStringUsingPRNG} from '../common/helpers';
+import {getOutputRoot, listProjects, makeJobFolderName, makeLabel} from '../common/outputRoot';
 import {getTemporalAddress, MissingSettingError} from '../common/temporalAddress';
 import type {ScriptConfig} from '../interfaces';
 import {checkJob, findFrameProblems, findSeedProblems, findURLProblems, InvalidJobError, readJobFile} from '../jobs/jobFile';
@@ -82,12 +82,13 @@ async function askForJob(id: string): Promise<JobDefinition> {
     });
 
     const folder = await askForFolder();
-    const label = await input({
+    const labelText = await input({
         message: 'Label:',
         required: true,
-        validate: label => /^[a-zA-Z0-9-]+$/.test(label) || 'Use only letters, numbers and -',
+        validate: text => /^[a-z0-9-]+$/.test(makeLabel(text)) || 'Use only letters, numbers, spaces and dashes',
     });
-    const outputPath = path.join(folder, [getDirectoryDateString(), label, id].join('__'));
+    const label = makeLabel(labelText);
+    const outputPath = path.join(folder, makeJobFolderName(label, id));
 
     const perSeedDirectory =
         type === 'sequences' &&

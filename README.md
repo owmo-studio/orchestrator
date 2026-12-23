@@ -144,7 +144,7 @@ For plain data in scripts, use `npm run -s jobs -- list --json`.
 
 ### Where files go
 
-`npm run submit` asks for a project and a label. The job then makes its own folder, `<project>/<date>__<label>__<job ID>`.
+`npm run submit` asks for a project and a label. The job then makes its own folder, `<project>/<date>_<label>_<job ID>`, such as `entropy/2026_12_31_first-study_<job ID>`. The label becomes lowercase, with dashes for spaces and underscores.
 
 The projects are the folders in `OUTPUT_ROOT_PATH`. To add one, make its folder first. You can also choose another folder by its path.
 

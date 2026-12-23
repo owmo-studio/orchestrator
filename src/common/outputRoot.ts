@@ -1,11 +1,25 @@
 import fs from 'fs';
 import path from 'path';
 import {getEnvironment} from './environment';
+import {getDirectoryDateString} from './helpers';
 
 // The folder that holds a folder for each project. Tests have no projects, and write to one folder in this repo.
 export function getOutputRoot(env: NodeJS.ProcessEnv = process.env): string | undefined {
     if (getEnvironment(env) === 'test') return path.resolve(__dirname, '../../out');
     return env.OUTPUT_ROOT_PATH || undefined;
+}
+
+// Turns what someone typed into a folder label: lowercase, with a dash for every space or underscore.
+export function makeLabel(text: string): string {
+    return text
+        .toLowerCase()
+        .replace(/[\s_-]+/g, '-')
+        .replace(/^-|-$/g, '');
+}
+
+// Only new jobs use this. Older folders have double underscores, and every job keeps the full path it was submitted with.
+export function makeJobFolderName(label: string, id: string): string {
+    return [getDirectoryDateString(), label, id].join('_');
 }
 
 // The names of the project folders, leaving out hidden ones.

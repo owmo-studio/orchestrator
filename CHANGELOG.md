@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `npm run submit` asks for a project and a label instead of suggesting a folder. The projects are the folders in `OUTPUT_ROOT_PATH`, and the job makes `<date>__<label>__<job ID>` in the one you pick. It always has a label and a folder of its own now. To write to an exact folder, use a job file.
+- `npm run submit` asks for a project and a label instead of suggesting a folder. The projects are the folders in `OUTPUT_ROOT_PATH`, and the job makes `<date>_<label>_<job ID>` in the one you pick, with single underscores instead of double. The label becomes lowercase, with dashes for spaces and underscores. Older jobs keep the folders they have. It always has a label and a folder of its own now. To write to an exact folder, use a job file.
 
 ## 0.16.0 — 2026-12-23
 
