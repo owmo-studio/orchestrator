@@ -136,13 +136,13 @@ export class Orchestrator {
 
     async #change<T>(id: string, operation: () => Promise<T>): Promise<T> {
         const workflow = await this.#describe(id);
-        if (workflow.status.name !== 'RUNNING')
-            throw new Error(`This job has already ended (${readSummary(workflow)?.status ?? workflow.status.name.toLowerCase()})`);
+        if (workflow.status.name !== 'RUNNING') throw alreadyEnded(workflow);
         try {
             return await this.#ask(operation, CHANGE_NOT_CONFIRMED);
         } catch (err) {
             if (err instanceof WorkflowUpdateFailedError) throw new Error(err.cause?.message ?? err.message, {cause: err});
-            if (err instanceof WorkflowNotFoundError) throw new Error('This job has already ended', {cause: err});
+            // It ended just now.
+            if (err instanceof WorkflowNotFoundError) throw alreadyEnded(await this.#describe(id), err);
             throw err;
         }
     }
@@ -185,6 +185,10 @@ export class Orchestrator {
         if (!payload) throw new Error(`Could not read the definition of job ${id}`);
         return (JSON.parse(Buffer.from(payload).toString('utf-8')) as JobInput).definition;
     }
+}
+
+function alreadyEnded(workflow: Pick<WorkflowExecutionInfo, 'status' | 'memo' | 'closeTime'>, cause?: unknown): Error {
+    return new Error(`This job has already ended (${readSummary(workflow)?.status ?? workflow.status.name.toLowerCase()})`, {cause});
 }
 
 function readSummary({status, memo, closeTime}: Pick<WorkflowExecutionInfo, 'status' | 'memo' | 'closeTime'>): JobSummary | undefined {
