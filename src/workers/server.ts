@@ -12,7 +12,7 @@ export function createServer(client: Client, connection: NativeConnection): Serv
     const withinTime = <T>(question: () => Promise<T>) => connection.withDeadline(Date.now() + TIMEOUT_MS, question);
     return {
         ping: () => withinTime(() => connection.workflowService.getSystemInfo({})),
-        isWanted: info => withinTime(() => isWanted(client, connection, info)),
+        isWanted: (info, jobId) => withinTime(() => isWanted(client, connection, info, jobId)),
     };
 }
 
@@ -26,12 +26,11 @@ export async function hasWaitingTasks(client: Client, connection: NativeConnecti
 
 // A cancelled job passes the cancel on to its tasks, which can take a while when no worker is connected. So this asks
 // about the job as well as the task.
-async function isWanted(client: Client, connection: NativeConnection, {taskToken, workflowExecution}: Info): Promise<boolean> {
-    const taskId = workflowExecution?.workflowId ?? '';
+async function isWanted(client: Client, connection: NativeConnection, {taskToken}: Info, jobId: string): Promise<boolean> {
     try {
         const [{cancelRequested}, job] = await Promise.all([
             connection.workflowService.recordActivityTaskHeartbeat({namespace: client.options.namespace, taskToken}),
-            client.workflow.getHandle(taskId.slice(0, taskId.lastIndexOf('/'))).describe(),
+            client.workflow.getHandle(jobId).describe(),
         ]);
         return !cancelRequested && job.status.name === 'RUNNING' && !job.raw.workflowExtendedInfo?.cancelRequested;
     } catch (err) {

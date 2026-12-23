@@ -1,13 +1,12 @@
 import {promises as fs} from 'fs';
 import * as path from 'path';
 import * as activity from '@temporalio/activity';
-import {callDrive} from '../common/drives';
+import {callDrive, requireDrive} from '../common/drives';
 import {assertDirectoryWritable, delay} from '../common/helpers';
 import {stopProcessTree} from '../common/processGroup';
 import {MAX_ERROR_LENGTH} from '../common/text';
 import type {ScriptExec, TaskOrigin} from '../interfaces';
 import type {TaskResult} from '../jobs/types';
-import {DriveWatch} from '../workers/driveWatch';
 import {runTask} from '../workers/runningTasks';
 import type {TaskLog} from '../workers/taskLog';
 import {WorkerRun} from '../workers/workerRun';
@@ -19,12 +18,13 @@ const LAST_OUTPUT_TIMEOUT_MS = 1000;
 
 export async function executeScript(params: ScriptExec, origin: TaskOrigin): Promise<TaskResult> {
     const label = `script ${path.basename(params.script.path)}${params.label && ` for ${params.label}`}`;
-    return runTask({...origin, label}, (signal, {log}) => DriveWatch.current.guard(params.execPath, signal, () => run(params, signal, log)));
+    return runTask({...origin, label}, (signal, {log}) => run(params, signal, log));
 }
 
 async function run(params: ScriptExec, signal: AbortSignal, log: TaskLog): Promise<void> {
     const context = activity.Context.current();
 
+    await requireDrive(params.execPath);
     await callDrive(() => validate(params));
     signal.throwIfAborted();
 

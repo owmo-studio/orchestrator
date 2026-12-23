@@ -10,24 +10,22 @@ const describe = overrides =>
         environment: 'production',
         profile: {execute: ['dedicated', 'general'], script: 2},
         server: 'my-server.local:7233',
-        outputRoot: '/Volumes/Renders',
         code: {branch: 'main', isChanged: false},
         ...overrides,
     });
 
-test('a worker shows its environment, server, output folder and limits', () => {
+test('a worker shows its environment, server and limits', () => {
     assert.equal(getWorkerTitle('production', 'Dedicated'), 'Production worker: Dedicated');
     assert.equal(getWorkerTitle('test', 'default'), 'Test worker: default');
     assert.equal(
         describe(),
         `Production worker: Dedicated
   Server   my-server.local:7233
-  Output   /Volumes/Renders
   Runs     1 dedicated or general task and 2 scripts at a time
   Version  ${VERSION}`,
     );
     assert.match(describe({profile: {execute: ['general'], script: 0}}), /Runs {5}1 general task at a time/);
-    assert.match(describe({server: undefined, outputRoot: undefined}), /Server {3}Not set\n {2}Output {3}Not set/);
+    assert.match(describe({server: undefined}), /Server {3}Not set/);
 });
 
 test('a production worker warns about code that is not released, and a test worker does not', () => {

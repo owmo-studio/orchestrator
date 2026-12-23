@@ -47,7 +47,9 @@ export interface ScriptConfig {
 
 // What a worker shows about a task, besides the work itself.
 export interface TaskOrigin {
+    jobId: string;
     jobName: string;
+    taskId: string;
     // From 1.
     run: number;
 }

@@ -8,7 +8,6 @@ import {executeScript, findClosedWorkflows, findOrphanedTasks, listOpenJobs, mak
 import {getEnvironment} from '../common/environment';
 import {delay} from '../common/helpers';
 import {ignoreClosedTerminal, logProcessEvent, setTerminalTitle} from '../common/logging';
-import {getOutputRoot} from '../common/outputRoot';
 import {findTemporalAddress, getTemporalAddress} from '../common/temporalAddress';
 import {
     MAX_CACHED_WORKFLOWS,
@@ -22,7 +21,6 @@ import {
 } from '../constants';
 import {ensureQueue} from '../jobs/lookup';
 import {getExecuteQueue, type WorkerReport} from '../jobs/types';
-import {DriveWatch} from './driveWatch';
 import {keepAwake} from './keepAwake';
 import {installLogger} from './logger';
 import {forgetCrashedWorkers, startPresence} from './presence';
@@ -32,7 +30,7 @@ import {createServer, hasWaitingTasks} from './server';
 import {SharedSlot} from './sharedSlot';
 import {handleEarlyStopSignals, handleStopSignals, leave} from './shutdown';
 import {createTuner} from './slots';
-import {checkChrome, checkOutputRoot, checkScriptTools, checkVersions} from './startupChecks';
+import {checkChrome, checkScriptTools, checkVersions} from './startupChecks';
 import {describeWorker, getWorkerTitle, readCodeState} from './summary';
 import {WorkerRun} from './workerRun';
 
@@ -58,11 +56,10 @@ async function run(): Promise<void> {
     const profile = loadProfile(args.profile);
 
     const environment = getEnvironment();
-    const outputRoot = getOutputRoot();
 
     logProcessEvent({event: 'worker.started', data: {args, environment, profile}});
     const title = getWorkerTitle(environment, args.profile);
-    const summary = describeWorker({title, environment, profile, server: findTemporalAddress(), outputRoot, code: await readCodeState()});
+    const summary = describeWorker({title, environment, profile, server: findTemporalAddress(), code: await readCodeState()});
     setTerminalTitle(title);
     console.log(`${summary}\n`);
 
@@ -74,7 +71,6 @@ async function run(): Promise<void> {
     });
     const connecting = connect();
     const problems = await Promise.all([
-        checkOutputRoot(outputRoot),
         profile.execute.length > 0 ? checkChrome() : [],
         profile.script > 0 ? checkScriptTools() : [],
         connecting.then(
@@ -92,11 +88,9 @@ async function run(): Promise<void> {
     const {client, connection} = await connecting;
     setServer(createServer(client, connection));
     await ensureQueue(client, {replaceOtherVersion: true});
-    const drives = DriveWatch.current;
-    await drives.start(outputRoot!);
 
     const workers = [
-        // Every worker moves jobs along, so this never waits for a drive or behind an execute task or script.
+        // Every worker moves jobs along, so this never waits behind an execute task or script.
         await Worker.create({
             connection,
             taskQueue: TASK_QUEUE_CORE,
@@ -111,7 +105,7 @@ async function run(): Promise<void> {
             connection,
             taskQueue: TASK_QUEUE_SETUP,
             activities: {makeOutputDirectory},
-            tuner: createTuner(MAX_SETUP_ACTIVITIES, drives),
+            maxConcurrentActivityTaskExecutions: MAX_SETUP_ACTIVITIES,
             shutdownGraceTime: SHUTDOWN_GRACE_TIME,
         }),
     ];
@@ -122,7 +116,7 @@ async function run(): Promise<void> {
             snapshotCanvasArchiveDownloads: (...args: Parameters<typeof snapshotCanvasArchiveDownloads>) =>
                 slot.run(taskQueue, () => snapshotCanvasArchiveDownloads(...args)),
         };
-        workers.push(await Worker.create({...taskOptions, activities, taskQueue, tuner: createTuner(1, drives, slot.getGate(taskQueue))}));
+        workers.push(await Worker.create({...taskOptions, activities, taskQueue, tuner: createTuner(slot.getGate(taskQueue))}));
     }
     if (profile.script > 0) {
         workers.push(
@@ -130,7 +124,7 @@ async function run(): Promise<void> {
                 ...taskOptions,
                 activities: {executeScript},
                 taskQueue: TASK_QUEUE_SCRIPT,
-                tuner: createTuner(profile.script, drives),
+                maxConcurrentActivityTaskExecutions: profile.script,
             }),
         );
     }
@@ -139,12 +133,8 @@ async function run(): Promise<void> {
 
     let isStopping = false;
     const getReport = (): WorkerReport => ({
-        state: isStopping ? 'stopping' : drives.missing ? 'waiting-for-drive' : 'ready',
-        waitingFor: drives.missing ?? null,
-        running: listRunningTasks().map(({workflowId, label, waitingFor}) => {
-            const separator = workflowId.lastIndexOf('/');
-            return {jobId: workflowId.slice(0, separator), taskId: workflowId.slice(separator + 1), label, waitingFor};
-        }),
+        state: isStopping ? 'stopping' : 'ready',
+        running: listRunningTasks().map(({jobId, taskId, label, waitingFor}) => ({jobId, taskId, label, waitingFor})),
     });
     const stopPresence = await startPresence({client, connection, profile: args.profile, limits: profile, getReport});
 
@@ -170,7 +160,6 @@ async function run(): Promise<void> {
         throw err;
     }
 
-    drives.stop();
     await stopPresence();
     run.remove();
     await connection.close();

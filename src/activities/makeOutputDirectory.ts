@@ -1,11 +1,10 @@
 import {randomUUID} from 'crypto';
 import {promises as fs} from 'fs';
 import path from 'path';
-import {callDrive} from '../common/drives';
+import {callDrive, requireDrive} from '../common/drives';
 import {assertDirectoryWritable} from '../common/helpers';
 import type {TaskOrigin} from '../interfaces';
 import type {JobFile, TaskResult} from '../jobs/types';
-import {DriveWatch} from '../workers/driveWatch';
 import {runTask} from '../workers/runningTasks';
 
 interface Params {
@@ -16,14 +15,13 @@ interface Params {
 
 // Creates one folder. Its parent must exist, because creating the folder of a missing drive would hide that drive.
 export async function makeOutputDirectory(params: Params, origin: TaskOrigin): Promise<TaskResult> {
-    return runTask({...origin, label: `folder ${path.basename(params.path)}`, isMinor: true}, signal =>
-        DriveWatch.current.guard(params.path, signal, () =>
-            callDrive(async () => {
-                await makeDirectory(params.path);
-                if (params.jobFile) await saveJobFile(path.join(params.path, 'job.json'), params.jobFile);
-            }),
-        ),
-    );
+    return runTask({...origin, label: `folder ${path.basename(params.path)}`, isMinor: true}, async () => {
+        await requireDrive(params.path);
+        await callDrive(async () => {
+            await makeDirectory(params.path);
+            if (params.jobFile) await saveJobFile(path.join(params.path, 'job.json'), params.jobFile);
+        });
+    });
 }
 
 // A folder that's there already is fine.

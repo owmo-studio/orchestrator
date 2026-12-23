@@ -1,6 +1,6 @@
 import {promises as fs} from 'fs';
 import path from 'path';
-import {callDrive, DriveNotAnswering, getDrive, isFolderAvailable, trackDriveCall} from '../common/drives';
+import {callDrive, DriveUnavailable, getDrive, isFolderAvailable, trackDriveCall} from '../common/drives';
 import {pause} from '../common/helpers';
 import {WorkerRun} from '../workers/workerRun';
 
@@ -42,7 +42,7 @@ export async function publishFile(source: string, destination: string, options: 
     let failures = 0;
     async function prepareRetry(err: unknown, copy: Copy) {
         signal.throwIfAborted();
-        if (err instanceof DriveNotAnswering) copy.isStuck = true;
+        if (err instanceof DriveUnavailable) copy.isStuck = true;
         // A missing drive isn't a failure, however often it happens.
         else if ((await isFolderAvailable(folder)) && ++failures === MAX_ATTEMPTS) throw err;
         await untilAborted(pause(CHECK_INTERVAL_MS, signal), signal);

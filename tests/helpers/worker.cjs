@@ -3,6 +3,8 @@ const {spawn} = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const {VERSION} = require('../../src/common/version');
+const {ensureQueue} = require('../../src/jobs/lookup');
 const {Orchestrator} = require('../../src/jobs/orchestrator');
 const {defineJob} = require('./jobs.cjs');
 
@@ -22,7 +24,7 @@ function workerLab(t, server) {
     async function startWorker(env = {}, nodeOptions = []) {
         const worker = spawn(process.execPath, [...nodeOptions, '--require', 'ts-node/register', 'src/workers/worker.ts', '--profile', 'Scripts'], {
             cwd: path.join(__dirname, '../..'),
-            env: {...process.env, NODE_ENV: 'production', TEMPORAL_ADDRESS: server.address, TMPDIR: root, OUTPUT_ROOT_PATH: root, SCRIPT_TOOLS: 'bash', ...env},
+            env: {...process.env, NODE_ENV: 'production', TEMPORAL_ADDRESS: server.address, TMPDIR: root, SCRIPT_TOOLS: 'bash', ...env},
             stdio: ['ignore', 'pipe', 'pipe'],
         });
         workers.push(worker);
@@ -38,7 +40,20 @@ function workerLab(t, server) {
         const id = await orchestrator.submit(defineJob({...(name && {name}), priority, outputPath, scripts: {work: {pre: [{path: scriptPath}]}}}));
         return {id, cancel: () => orchestrator.cancel(id), view: () => orchestrator.getJob(id)};
     }
-    return {orchestrator, root, read, startWorker, submit, finish: () => fs.writeFileSync(path.join(root, 'finish'), '')};
+    // Leaves out the check that the folder can be reached, like a job whose drive went away after it was submitted.
+    async function submitUnchecked(overrides) {
+        const definition = defineJob(overrides);
+        const id = `unchecked-${definition.name}`;
+        await ensureQueue(server.client);
+        await server.client.workflow.start('job', {
+            workflowId: id,
+            taskQueue: 'core',
+            args: [{definition, version: VERSION}],
+            memo: {version: VERSION, summary: {id, name: definition.name}},
+        });
+        return {id, cancel: () => orchestrator.cancel(id), view: () => orchestrator.getJob(id)};
+    }
+    return {orchestrator, root, read, startWorker, submit, submitUnchecked, finish: () => fs.writeFileSync(path.join(root, 'finish'), '')};
 }
 
 module.exports = {START_TIMEOUT_MS, workerLab};

@@ -8,8 +8,9 @@ const CALL_TIMEOUT_MS = 30_000;
 // Doubles each time, because every call that is never answered keeps one of Node's threads.
 const ASK_AGAIN_AFTER_MS = 60_000;
 
-export class DriveNotAnswering extends Error {
-    override name = 'DriveNotAnswering';
+// The drive is missing, or doesn't answer.
+export class DriveUnavailable extends Error {
+    override name = 'DriveUnavailable';
 }
 
 let openCalls = 0;
@@ -33,7 +34,7 @@ export async function trackDriveCall<T>(work: () => Promise<T>): Promise<T> {
 export async function callDrive<T>(work: () => Promise<T>, timeoutMs = CALL_TIMEOUT_MS): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new DriveNotAnswering(`No answer from the drive after ${timeoutMs / 1000} seconds`)), timeoutMs);
+        timer = setTimeout(() => reject(new DriveUnavailable(`No answer from the drive after ${timeoutMs / 1000} seconds`)), timeoutMs);
     });
     try {
         return await Promise.race([trackDriveCall(work), timeout]);
@@ -54,6 +55,12 @@ export async function isMounted(drive: string): Promise<boolean> {
         if ((await fs.lstat(drive)).isSymbolicLink()) return true;
         return (await fs.stat(drive)).dev !== (await fs.stat(path.dirname(drive))).dev;
     });
+}
+
+// Fails within seconds when this path is on a drive that is missing, so only jobs that need the drive are held up.
+export async function requireDrive(target: string): Promise<void> {
+    const drive = getDrive(target);
+    if (drive && !(await isMounted(drive))) throw new DriveUnavailable(`${drive} is not connected to this machine. Connect it, then retry`);
 }
 
 export async function isFolderAvailable(folder: string): Promise<boolean> {

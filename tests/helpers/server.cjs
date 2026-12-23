@@ -46,7 +46,7 @@ async function openLab(
     const fullLog = [];
     const lab = {orchestrator, connection, client: orchestrator.client, log, fullLog, folders: [], run, running: 0, mostRunning: 0, waitingFor: null};
 
-    async function fake(id, params, getDetails = () => []) {
+    async function fake(id, params, origin, getDetails = () => []) {
         const context = Context.current();
         const heartbeat = setInterval(() => context.heartbeat(...getDetails()), 100);
         const startedAt = Date.now();
@@ -55,7 +55,7 @@ async function openLab(
         lab.running++;
         lab.mostRunning = Math.max(lab.mostRunning, lab.running);
         try {
-            await Promise.race([lab.run(id, params, context), context.cancelled]);
+            await Promise.race([lab.run(id, params, context, origin), context.cancelled]);
             return {machine: 'fake', startedAt, finishedAt: Date.now()};
         } finally {
             lab.running--;
@@ -63,8 +63,8 @@ async function openLab(
         }
     }
     const fakes = {
-        snapshotCanvasArchiveDownloads: params => fake(`${params.seed}/${params.frame.index}`, params, () => [{waitingFor: lab.waitingFor}]),
-        executeScript: params => fake(params.script.path, params),
+        snapshotCanvasArchiveDownloads: (params, origin) => fake(`${params.seed}/${params.frame.index}`, params, origin, () => [{waitingFor: lab.waitingFor}]),
+        executeScript: (params, origin) => fake(params.script.path, params, origin),
         // `run` doesn't apply to folders.
         makeOutputDirectory: async params => {
             fullLog.push(`folder ${params.path}`);
@@ -150,6 +150,5 @@ function gate() {
 }
 
 const workerStopped = () => ApplicationFailure.create({type: 'WorkerStopped', message: 'stopped'});
-const driveMissing = () => ApplicationFailure.create({type: 'DriveMissing', message: 'not connected'});
 
-module.exports = {driveMissing, gate, openLab, startLabServer, startServer, waitFor, workerStopped};
+module.exports = {gate, openLab, startLabServer, startServer, waitFor, workerStopped};

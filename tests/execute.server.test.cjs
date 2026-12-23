@@ -5,7 +5,6 @@ const {setTimeout: pause} = require('node:timers/promises');
 const {after, before, describe, test} = require('node:test');
 const {Client} = require('@temporalio/client');
 const {NativeConnection, Worker} = require('@temporalio/worker');
-const {DriveWatch} = require('../src/workers/driveWatch');
 const {hasWaitingTasks} = require('../src/workers/server');
 const {SharedSlot, TURN_MS} = require('../src/workers/sharedSlot');
 const {createTuner} = require('../src/workers/slots');
@@ -69,7 +68,7 @@ async function openSharedWorker(t, namespace, delayMs) {
                     f.handedBack.push(params.seed);
                     throw err;
                 });
-        const tuner = createTuner(1, new DriveWatch(), slot.getGate(taskQueue));
+        const tuner = createTuner(slot.getGate(taskQueue));
         workers.push(await Worker.create({connection, namespace, taskQueue, activities: {snapshotCanvasArchiveDownloads}, tuner}));
     }
     const done = Promise.all(workers.map(worker => worker.run()));
@@ -109,7 +108,7 @@ describe('one slot for two queues', {concurrency: true}, () => {
             assert.equal(f.started.length, 8);
             for (const id of [general, dedicated]) {
                 const {tasks} = await lab.orchestrator.listTasks(id);
-                assert.ok(tasks.filter(task => task.kind === 'execute').every(task => task.runs === 1));
+                assert.ok(tasks.filter(task => task.kind === 'execute').every(task => task.failures === 0));
             }
         });
     }

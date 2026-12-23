@@ -18,16 +18,9 @@ export const reportRequested = defineSignal('reportRequested');
 export const tasksLost = defineSignal<[workflowIds: Array<string>]>('tasksLost');
 
 // Task to job
-export interface TaskFailed {
-    id: string;
-    start: number;
-    runs: number;
-    failure: TaskFailure;
-}
-export type TaskEnded = {id: string; start: number; runs: number} & (
-    {outcome: 'finished'; result: TaskResult} | {outcome: 'suspended'; failure: TaskFailure} | {outcome: 'cancelled'} | {outcome: 'released'}
+export type TaskEnded = {id: string; start: number} & (
+    {outcome: 'finished'; result: TaskResult} | {outcome: 'failed'; failure: TaskFailure} | {outcome: 'cancelled'} | {outcome: 'released'}
 );
-export const taskFailed = defineSignal<[TaskFailed]>('taskFailed');
 export const taskEnded = defineSignal<[TaskEnded]>('taskEnded');
 
 // Client to task. Gives up its spot, and goes back to its job.
@@ -36,7 +29,7 @@ export const releaseRequested = defineSignal('releaseRequested');
 // Client to queue
 export const getSpots = defineQuery<AllocatorState>('getSpots');
 
-// Client to job. Null means every suspended task. Each answers with the tasks it changed.
+// Client to job. Null means every failing task. Each answers with the tasks it was asked to change.
 export const retryTasks = defineUpdate<Array<string>, [ids: Array<string> | null]>('retryTasks');
 export const skipTasks = defineUpdate<Array<string>, [ids: Array<string> | null]>('skipTasks');
 export const setPaused = defineUpdate<void, [paused: boolean]>('setPaused');
@@ -49,4 +42,5 @@ export interface JobSnapshot {
 }
 export const getDetails = defineQuery<JobSnapshot>('getDetails');
 export const getTasks = defineQuery<TaskPage, [filter: TaskFilter, runningIds: Array<string>]>('getTasks');
+export const previewSkip = defineQuery<TaskPage, [ids: Array<string>]>('previewSkip');
 export const getTaskWorkflows = defineQuery<JobSnapshot['taskWorkflows']>('getTaskWorkflows');

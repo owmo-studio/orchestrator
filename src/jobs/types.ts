@@ -53,7 +53,8 @@ export const POOLS: ReadonlyArray<Pool> = [...TAGS.map(getExecuteQueue), 'script
 export type TaskKind = 'setup' | 'script' | 'execute';
 
 // waiting: needs earlier work, or a spot in its pool. queued: has a spot, and waits for a worker.
-export const TASK_STATES = ['waiting', 'queued', 'running', 'suspended', 'skipped', 'done'] as const;
+// failing: failed, and has no spot until it tries again. It keeps trying until it works or is skipped.
+export const TASK_STATES = ['waiting', 'queued', 'running', 'failing', 'skipped', 'done'] as const;
 export type TaskState = (typeof TASK_STATES)[number];
 
 export interface Task {
@@ -67,15 +68,17 @@ export interface Task {
     frame: number | null;
     seed: string | null;
     state: TaskState;
-    // Runs used since the task started or was last retried.
-    runs: number;
-    // From the latest failed run, and kept while the task runs again.
+    // How often it failed since it started or was last retried.
+    failures: number;
+    // From the latest failure, and kept while the task runs again.
     error: string | null;
     // Where the task runs, or last ran. Null until known, and kept for the job's most recent tasks only.
     machine: string | null;
     startedAt: string | null;
-    // For a suspended task, when its last run failed.
+    // For a failing task, when it last failed.
     finishedAt: string | null;
+    // When a failing task tries again. Null once it only needs a spot.
+    retryAt: string | null;
     outputPath: string | null;
     // What a running task can't go on without, such as a drive that its machine can't see.
     waitingFor: string | null;
@@ -85,12 +88,12 @@ export interface FrameCounts {
     total: number;
     waiting: number;
     active: number;
-    suspended: number;
+    failing: number;
     skipped: number;
     done: number;
 }
 
-// needs-attention: at least one task is suspended. Other work in the job may still be running.
+// needs-attention: at least one task failed and hasn't worked since. Other work in the job may still be running.
 // waiting: nothing in the job has a spot in a pool.
 export type JobStatus = 'waiting' | 'running' | 'paused' | 'needs-attention' | 'cancelling' | 'done' | 'cancelled' | 'failed';
 
@@ -108,7 +111,7 @@ export interface JobSummary {
     finishedAt: string | null;
     sequenceCount: number;
     frames: FrameCounts;
-    suspendedTasks: number;
+    failingTasks: number;
 }
 
 export interface SequenceSummary {
@@ -123,9 +126,11 @@ export interface SequenceSummary {
 export interface JobDetails extends JobSummary {
     definition: JobDefinition;
     sequences: Array<SequenceSummary>;
-    // Everything that needs a decision, and everything that has a spot in a pool.
-    suspended: Array<Task>;
+    // Everything that failed and hasn't worked since. What is running again is in `active` too.
+    failing: Array<Task>;
+    // Everything that has a spot in a pool.
     active: Array<Task>;
+    // The first 500.
     skipped: Array<Task>;
 }
 
@@ -142,22 +147,20 @@ export interface TaskPage {
     total: number;
 }
 
-// waiting-for-drive: takes no new tasks until the drive returns. stopping: finishes its tasks and takes no more.
-// lost-contact: crashed, asleep, or can't reach the server.
-export type WorkerState = 'ready' | 'waiting-for-drive' | 'stopping' | 'lost-contact';
+// stopping: finishes its tasks and takes no more. lost-contact: crashed, asleep, or can't reach the server.
+export type WorkerState = 'ready' | 'stopping' | 'lost-contact';
 
 export interface WorkerTask {
     jobId: string;
     taskId: string;
     label: string;
+    // Such as the drive that a finished frame can't be saved to.
     waitingFor: string | null;
 }
 
 // What a worker says about itself every few seconds.
 export interface WorkerReport {
     state: WorkerState;
-    // The missing drive.
-    waitingFor: string | null;
     running: Array<WorkerTask>;
 }
 
@@ -180,12 +183,20 @@ export interface WorkerInfo {
     startedAt: string;
 }
 
+// How many of a job's tasks something was done to.
+export interface JobTasks {
+    id: string;
+    name: string;
+    priority: Priority;
+    tasks: number;
+}
+
 // What flushing the queue did.
 export interface FlushResult {
     // How many waiting tasks gave up their spot.
     released: number;
     // The jobs that got those spots, in the order they run.
-    given: Array<{id: string; name: string; priority: Priority; tasks: number}>;
+    given: Array<JobTasks>;
 }
 
 export interface WorkerStatus extends WorkerInfo, WorkerReport {

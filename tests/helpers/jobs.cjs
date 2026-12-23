@@ -16,7 +16,7 @@ function script(name) {
 }
 
 // What a worker shows about a task that is run on its own.
-const ORIGIN = {jobName: 'test', run: 1};
+const ORIGIN = {jobId: 'job', jobName: 'test', taskId: 's1-f1', run: 1};
 
 const frames = (count, first = 1) => ({frames: `${first}-${first + count - 1}`, fps: 24, padding: 4, perSeedDirectory: false});
 

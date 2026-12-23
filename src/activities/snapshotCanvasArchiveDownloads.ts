@@ -3,7 +3,7 @@ import type {ConsoleMessage, Protocol} from 'puppeteer';
 import fs from 'fs';
 import path from 'path';
 import {MAX_RENDER_DURATION_MS} from '../constants';
-import {callDrive} from '../common/drives';
+import {callDrive, requireDrive} from '../common/drives';
 import {assertDirectoryWritable, composeEngineConfigURL, createZipArchive} from '../common/helpers';
 import {assertCompletePng} from '../common/png';
 import {Chrome} from '../capture/chrome';
@@ -11,7 +11,6 @@ import {startEveryDownload} from '../capture/downloads';
 import {publishFile} from '../capture/publish';
 import type {RenderFrame, TaskOrigin} from '../interfaces';
 import type {TaskResult} from '../jobs/types';
-import {DriveWatch} from '../workers/driveWatch';
 import {confirmWanted, runTask, type RunningTask} from '../workers/runningTasks';
 import type {TaskLog} from '../workers/taskLog';
 import {WorkerRun} from '../workers/workerRun';
@@ -82,11 +81,12 @@ async function capture(params: RenderFrame, signal: AbortSignal, task: RunningTa
     const onWaiting = (missing: string | null) => {
         task.waitingFor = missing;
         sendHeartbeat();
-        task.log.write(missing ? `is rendered, and stays on this machine until ${missing} is back` : 'can be saved now, because its folder is back');
+        task.log.waitingToSave(missing);
     };
     let directory: string | undefined;
     try {
-        await DriveWatch.current.guard(params.outputRootPath, signal, () => callDrive(() => assertDirectoryWritable(params.outputRootPath)));
+        await requireDrive(params.outputRootPath);
+        await callDrive(() => assertDirectoryWritable(params.outputRootPath));
         directory = WorkerRun.current.makeCaptureDirectory();
         const {timeToRender, png, zip} = await render(params, directory, signal, task.log);
 
@@ -226,7 +226,9 @@ async function render(params: RenderFrame, directory: string, signal: AbortSigna
         page.on('console', message => showConsole(message, log));
         await wait('setCacheEnabled', () => page.setCacheEnabled(false));
         await wait('setViewport', () => page.setViewport({width: params.width, height: params.height, deviceScaleFactor: 1}));
-        await wait('goto', () => page.goto(url, {timeout: 0, waitUntil: 'domcontentloaded'}));
+        const response = await wait('goto', () => page.goto(url, {timeout: 0, waitUntil: 'domcontentloaded'}));
+        // An error page never reports that it's done.
+        if (response && response.status() >= 400) throw new Error(`The page answered with HTTP ${response.status()} ${response.statusText()}`.trimEnd());
 
         // evaluate reads only the main frame and transfers the plain terminal payload.
         const status = await wait('render-complete wait', () => page.evaluate(() => window.owmoRenderStatus));

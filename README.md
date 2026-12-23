@@ -21,7 +21,8 @@ The plain commands are for production. Add `:test` to all of them for a test:
 | Submit a job     | `npm run submit`                                           | `npm run submit:test`       |
 | See the jobs     | `npm run jobs`                                             | `npm run jobs:test`         |
 | Flush the queue  | `npm run flush`                                            | `npm run flush:test`        |
-| Files go to      | `OUTPUT_ROOT_PATH` in `.env`                               | `out/` in this repo         |
+| Retry everything | `npm run retry`                                            | `npm run retry:test`        |
+| Suggested output | `OUTPUT_ROOT_PATH` in `.env`                               | `out/` in this repo         |
 | Jobs             | Saved in a database, with daily backups                    | Gone when the server stops  |
 | Port and web UI  | 7233, http://localhost:8080                                | 7234, http://localhost:8234 |
 
@@ -32,7 +33,7 @@ To set up a machine for production, copy [`.env.example`](.env.example) to `.env
 | Setting            | Meaning                                                                                          |
 | ------------------ | ------------------------------------------------------------------------------------------------ |
 | `TEMPORAL_ADDRESS` | The production server, such as `my-server.local:7233`. Required                                  |
-| `OUTPUT_ROOT_PATH` | The folder that jobs are written to, such as `/Volumes/Renders`. Required for workers            |
+| `OUTPUT_ROOT_PATH` | The folder that `npm run submit` suggests for a job, such as `/Volumes/Renders`                  |
 | `SCRIPT_TOOLS`     | Programs that scripts need, separated by commas. `ffmpeg` if left out. Empty means nothing extra |
 
 ## Workers
@@ -68,7 +69,6 @@ It checks that this machine can do the work. If anything is wrong, it lists ever
 
 | Check                                                                      | Workers |
 | -------------------------------------------------------------------------- | ------- |
-| The output drive is connected and writable                                 | All     |
 | Chrome opens and uses the GPU, not software rendering                      | Execute |
 | The tools that scripts use are installed                                   | Script  |
 | No other worker, and no open job, uses a different version of Orchestrator | All     |
@@ -77,11 +77,12 @@ A production worker also warns you when its code has uncommitted changes or isn'
 
 ### When a drive disconnects
 
-- The machine takes no new tasks and shows "waiting for drive". It carries on by itself when the drive is back. Other machines aren't affected.
-- A finished frame stays on the machine's own disk until the drive is back, and is then copied over without rendering again. The wait has no limit, and doesn't count towards the frame's time limit or its three runs. Cancelling the job ends it.
-- A script or task that can't go on without the drive is handed back, and doesn't use up a run.
+Each task checks the drive that its own job writes to. A worker needs no drive itself, so jobs that write somewhere else, such as this Mac's own disk, carry on.
+
+- A task whose drive is missing fails within seconds and [tries again later](#when-something-fails). Once the drive is back, `npm run retry` starts all of them at once.
+- A finished frame stays on the machine's own disk until the drive is back, and is then copied over without rendering again. The wait has no limit, and doesn't count towards the frame's time limit. Cancelling the job ends it.
+- That frame keeps its worker from rendering anything else. To render local jobs in the meantime, start a second `npm run worker` in another terminal.
 - A drive that's connected but doesn't answer counts as missing too.
-- If a job writes to a drive that a machine can't see, only that job waits, and shows why. It's tried again at least once a minute. Other jobs carry on.
 
 `npm run jobs -- workers` lists every worker with its state, what it's running and when it was last seen. One that crashed is shown as lost contact for about an hour, or until a worker starts on that machine again.
 
@@ -93,8 +94,19 @@ One line for each thing that happens to a job, such as:
 10:52:01  blue study: capture 0a1b frame 57 started
 10:53:01  blue study: capture 0a1b frame 57 after 1m 0s: Sample 500/2000 (25%)
 10:53:33  blue study: capture 0a1b frame 57 done in 1m 32s
-10:53:40  blue study: script encode.sh for 0a1b failed after 2s, run 1 of 3: Script exited with code 1
+10:53:40   FAILED  blue study: script encode.sh for 0a1b, after 2s
+          Script exited with code 1
+          Tries again in 1m 0s, or at once with "npm run retry".
 ```
+
+Trouble is in red and starts with a word in capitals:
+
+| Word            | Meaning                                                                                                                     |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `FAILED`        | A task failed. The lines below it say why, and when it tries again                                                          |
+| `DRIVE MISSING` | A task failed because this machine can't see the drive that its job writes to                                               |
+| `CAN'T SAVE`    | A finished frame waits for its drive and holds up this worker. It repeats every 5 minutes and shows in the terminal's title |
+| `NO SERVER`     | A finished task waits for the Temporal server to answer                                                                     |
 
 - What artwork and scripts print shows once a minute, and only the latest line.
 - An error that artwork reports without failing the frame, such as a missing image, shows straight away. Each one shows once, up to three per frame.
@@ -118,10 +130,10 @@ After a crash, or after losing contact with the server, a task waits up to 5 min
 | Command                                | What it does                                                       |
 | -------------------------------------- | ------------------------------------------------------------------ |
 | `npm run jobs`                         | Lists open jobs in the order they run. Add `-- list --all` for all |
-| `npm run jobs -- view <job>`           | Shows one job, what needs attention and what is running            |
-| `npm run jobs -- tasks <job>`          | Lists its frames and scripts. Narrow it with `--state suspended`   |
-| `npm run jobs -- retry <job> [task …]` | Runs suspended tasks again. Every one, unless you name some        |
-| `npm run jobs -- skip <job> [task …]`  | Carries on without them. This is final                             |
+| `npm run jobs -- view <job>`           | Shows one job, what is failing and what is running                 |
+| `npm run jobs -- tasks <job>`          | Lists its frames and scripts. Narrow it with `--state failing`     |
+| `npm run jobs -- retry <job> [task …]` | Runs failing tasks again now. Every one, unless you name some      |
+| `npm run jobs -- skip <job> [task …]`  | Carries on without them and what needs them. This is final         |
 | `npm run jobs -- cancel <job>`         | Stops the job for good, and keeps the files it finished            |
 | `npm run jobs -- pause <job>`          | Finishes what has started and starts nothing more, until `resume`  |
 | `npm run jobs -- priority <job> high`  | Changes the priority: `urgent`, `high`, `normal` or `low`          |
@@ -154,26 +166,31 @@ Everything that is wrong with a file is listed at once, and nothing is submitted
 
 Leave out `sequence` for one still frame per seed. These settings are optional:
 
-| Setting                     | Meaning                                                                       | Otherwise                      |
-| --------------------------- | ----------------------------------------------------------------------------- | ------------------------------ |
-| `priority`                  | `urgent`, `high`, `normal` or `low`                                           | `normal`                       |
-| `tag`                       | `general` or `dedicated`: which workers can run its frames                    | `general`                      |
-| `randomSeeds`               | How many random seeds to make, instead of `seeds`                             |                                |
-| `frameTimeLimitMinutes`     | Stops a frame that takes longer, and counts it as a failed run. 1,439 at most | 8 hours, or 24 for `dedicated` |
-| `scripts`                   | Scripts to run before and after, in the same form as the pre/post config      | None                           |
-| `sequence.padding`          | Digits in the frame numbers                                                   | Fits the highest frame         |
-| `sequence.perSeedDirectory` | Gives each seed its own folder                                                | `true`                         |
-| `renderer.devicePixelRatio` | Pixels rendered for each pixel of the page                                    | 1                              |
+| Setting                     | Meaning                                                                  | Otherwise                      |
+| --------------------------- | ------------------------------------------------------------------------ | ------------------------------ |
+| `priority`                  | `urgent`, `high`, `normal` or `low`                                      | `normal`                       |
+| `tag`                       | `general` or `dedicated`: which workers can run its frames               | `general`                      |
+| `randomSeeds`               | How many random seeds to make, instead of `seeds`                        |                                |
+| `frameTimeLimitMinutes`     | Stops a frame that takes longer, and counts it as failed. 1,439 at most  | 8 hours, or 24 for `dedicated` |
+| `scripts`                   | Scripts to run before and after, in the same form as the pre/post config | None                           |
+| `sequence.padding`          | Digits in the frame numbers                                              | Fits the highest frame         |
+| `sequence.perSeedDirectory` | Gives each seed its own folder                                           | `true`                         |
+| `renderer.devicePixelRatio` | Pixels rendered for each pixel of the page                               | 1                              |
 
 The last part of `outputPath` is created if needed. If it exists, files with the same name are replaced.
 
 ### When something fails
 
-A frame or script that fails runs again, up to three times in total. It is then suspended with its last error, and the job needs attention. Everything that doesn't depend on it carries on. The job stays open until you retry or skip each suspended task, or cancel the job.
+A frame or script that fails gives up its spot and tries again after a minute. The wait doubles each time it fails: 2 minutes, 4, 8 and so on, up to a day. It keeps trying until it works, you skip it, or you cancel the job. Everything that doesn't depend on it carries on.
 
-Once 100 of a job's tasks are suspended, the job itself is probably at fault. It then starts nothing new until you retry or skip some.
+The job needs attention until then. `npm run jobs -- view <job>` shows each failing task with its last error, how often it failed and when it tries next.
 
-A machine that crashes or loses contact uses up a run. Stopping a worker doesn't.
+- **Fixed the cause?** Run `npm run retry`. It ends every wait in every job at once, and the next wait is a minute again. `npm run jobs -- retry <job>` does it for one job.
+- **Can't be fixed?** Run `npm run jobs -- skip <job> <task>`. It also skips everything that needs the task: the scripts after it, then the `post` scripts of its sequence, then those of the job. Skipping a script that runs before frames skips those frames too. Other frames and sequences carry on. The command lists it all before it asks, and there is no way back.
+
+A job with nothing left to do is done, even if some of it was skipped. Once 100 of a job's tasks are failing, the job itself is probably at fault, so it starts nothing new until some of them work or are skipped.
+
+A page that answers with an error, such as 404 or 503, fails its frame straight away. A machine that crashes or loses contact counts as a failure. Stopping a worker doesn't.
 
 ### What runs next
 
@@ -202,7 +219,7 @@ If you can't wait for a worker to finish, flush first, then press Ctrl+C twice o
 
 Temporal gives each task queue its own slots, so a worker with two tags would normally run a task from both. Here the two share one slot ([`sharedSlot.ts`](src/workers/sharedSlot.ts)). When a task ends, the worker asks the server whether more important work is waiting, and then takes its next task from only that queue.
 
-A `dedicated` task can still arrive just after a `general` one started. The worker hands it back, which uses up no run, and takes it next. So a dedicated job waits for the frame that is running, and sometimes for one more.
+A `dedicated` task can still arrive just after a `general` one started. The worker hands it back, which doesn't count as a failure, and takes it next. So a dedicated job waits for the frame that is running, and sometimes for one more.
 
 ### In code
 
