@@ -13,7 +13,7 @@ import {
     upsertMemo,
     workflowInfo,
 } from '@temporalio/workflow';
-import {QUEUE_WORKFLOW_ID} from '../constants';
+import {MAX_RENDER_DURATION_MS, QUEUE_WORKFLOW_ID} from '../constants';
 import {perPool} from '../jobs/allocator';
 import {
     getDetails,
@@ -35,6 +35,7 @@ import {
     type TaskFailed,
 } from '../jobs/messages';
 import {JobPlan, type PlanState, type ReadyTask} from '../jobs/plan';
+import {JOB_FILE_FORMAT} from '../jobs/types';
 import type {JobDefinition, JobDetails, JobStatus, JobSummary, Pool, Priority, TaskFailure} from '../jobs/types';
 import {isHistoryLong} from './history';
 import {task, type Work} from './task';
@@ -318,12 +319,12 @@ function endedOutside(how: string): TaskFailure {
     return {message: `This task was ${how} outside the Orchestrator`, machine: null, failedAt: Date.now()};
 }
 
-function describeWork(definition: JobDefinition, jobId: string, {kind, directory, script, scriptArgs, seed, frame}: ReadyTask): Work {
-    if (kind === 'setup') return {kind, params: {path: directory}};
+function describeWork(definition: JobDefinition, jobId: string, {kind, directory, script, scriptArgs, seed, frame, isJobTask}: ReadyTask): Work {
+    if (kind === 'setup') return {kind, params: {path: directory, ...(isJobTask && {jobFile: {format: JOB_FILE_FORMAT, ...definition}})}};
     if (kind === 'script') {
         return {kind, params: {label: `EventScript::${scriptArgs![0]}-${scriptArgs![1]}`, script: script!, execPath: directory, args: scriptArgs}};
     }
-    const {captureType, width, height, frameTimeLimit, renderer, sequence} = definition;
+    const {captureType, width, height, frameTimeLimitMinutes, renderer, sequence} = definition;
     return {
         kind,
         params: {
@@ -335,7 +336,7 @@ function describeWork(definition: JobDefinition, jobId: string, {kind, directory
             height,
             devicePixelRatio: renderer.devicePixelRatio,
             outputRootPath: directory,
-            timeout: frameTimeLimit,
+            timeout: frameTimeLimitMinutes ? frameTimeLimitMinutes * 60 * 1000 : MAX_RENDER_DURATION_MS[captureType],
             frame: sequence ? {fps: sequence.fps, index: frame!, padding: sequence.padding, isPadded: true} : {fps: 1, index: 0, padding: 0, isPadded: false},
         },
     };

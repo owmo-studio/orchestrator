@@ -41,6 +41,9 @@ export const MAX_CORE_ACTIVITIES = 5;
 export const MAX_SEEDS = 10_000;
 export const MAX_SEQUENCES = 2000;
 export const MAX_FRAMES = 1_000_000;
+// These keep file names, such as <seed>.<frame>.png, within the 255 characters a drive allows.
+export const MAX_SEED_LENGTH = 200;
+export const MAX_PADDING = 20;
 
 // Lost Contact
 // How long a capture or script can go without contact before its machine counts as lost. A frame on a

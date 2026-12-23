@@ -62,6 +62,44 @@ After a crash, or after losing contact with the server, a task waits up to 5 min
 
 Use `npm run jobs.prod` for the production server. For plain data in scripts, use `npm run -s jobs -- list --json`.
 
+### Job files
+
+Each job saves its settings as `job.json` in its output folder. Submit that file, or one you wrote yourself, to run it again. The only question is a final yes:
+
+```bash
+npm run submit -- --file job.json
+```
+
+Everything that is wrong with a file is listed at once, and nothing is submitted until all of it is fixed. A short file looks like this:
+
+```json
+{
+    "format": 1,
+    "name": "blue study",
+    "outputPath": "/Volumes/Renders/blue-study",
+    "seeds": ["0a1b", "2c3d"],
+    "sequence": {"frames": "0-99", "fps": 30},
+    "width": 1920,
+    "height": 1080,
+    "renderer": {"type": "browser", "url": "https://example.com/artwork"}
+}
+```
+
+Leave out `sequence` for one still frame per seed. These settings are optional:
+
+| Setting                     | Meaning                                                                  | Otherwise                |
+| --------------------------- | ------------------------------------------------------------------------ | ------------------------ |
+| `priority`                  | `high`, `normal` or `low`                                                | `normal`                 |
+| `captureType`               | `capture` or `captureHeavy`                                              | `capture`                |
+| `randomSeeds`               | How many random seeds to make, instead of `seeds`                        |                          |
+| `frameTimeLimitMinutes`     | Stops a frame that takes longer, and counts it as a failed run           | 8 hours, or 24 for heavy |
+| `scripts`                   | Scripts to run before and after, in the same form as the pre/post config | None                     |
+| `sequence.padding`          | Digits in the frame numbers                                              | Fits the highest frame   |
+| `sequence.perSeedDirectory` | Gives each seed its own folder                                           | `true`                   |
+| `renderer.devicePixelRatio` | Pixels rendered for each pixel of the page                               | 1                        |
+
+The last part of `outputPath` is created if needed. If it exists, files with the same name are replaced.
+
 ### When something fails
 
 A frame or script that fails runs again, up to three times in total. It is then suspended with its last error, and the job needs attention. Everything that doesn't depend on it carries on. The job stays open until you retry or skip each suspended task, or cancel the job.
