@@ -1,9 +1,15 @@
 import fs from 'fs';
 import path from 'path';
+import {styleText} from 'util';
 
 // Such as "10:52:33  blue study: capture a frame 57 done in 32s".
 export function withTime(text: string): string {
     return `${new Date().toLocaleTimeString('en-GB')}  ${text}`;
+}
+
+// Makes trouble stand out from the lines around it, by colour and by a word that also works without colour.
+export function showTrouble(word: string, text: string): void {
+    console.log(withTime(`${styleText(['bold', 'inverse', 'red'], ` ${word} `)} ${styleText('red', text)}`));
 }
 
 interface ProcessLogParams {
@@ -34,10 +40,20 @@ export function ignoreClosedTerminal(): void {
     for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
 }
 
+let terminalTitle = '';
+
 // Names the terminal's tab until this process ends.
 export function setTerminalTitle(title: string): void {
-    if (!process.stdout.isTTY) return;
-    const write = (text: string) => process.stdout.write(`\x1b]0;${text}\x07`);
-    write(title);
-    process.once('exit', () => write(''));
+    terminalTitle = title;
+    writeTitle(title);
+    process.once('exit', () => writeTitle(''));
+}
+
+// Puts trouble in front of the title. Null when it's over.
+export function showTroubleInTitle(text: string | null): void {
+    writeTitle(text ? `${text} | ${terminalTitle}` : terminalTitle);
+}
+
+function writeTitle(text: string): void {
+    if (process.stdout.isTTY) process.stdout.write(`\x1b]0;${text}\x07`);
 }

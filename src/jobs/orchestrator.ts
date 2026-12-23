@@ -9,9 +9,9 @@ import {compareRunOrder} from './allocator';
 import {flushSpots} from './flush';
 import {checkJob} from './jobFile';
 import {describeWorkflow, ensureQueue, isWorkflowOpen, readPayload} from './lookup';
-import {getDetails, getSpots, getTasks, getTaskWorkflows, retryTasks, setPaused, setPriority, skipTasks, type JobSnapshot} from './messages';
+import {getDetails, getSpots, getTasks, getTaskWorkflows, previewSkip, retryTasks, setPaused, setPriority, skipTasks, type JobSnapshot} from './messages';
 import {JobPlan} from './plan';
-import type {FlushResult, JobDefinition, JobDetails, JobSummary, Priority, Task, TaskFilter, TaskPage, WorkerStatus} from './types';
+import type {FlushResult, JobDefinition, JobDetails, JobSummary, JobTasks, Priority, Task, TaskFilter, TaskPage, WorkerStatus} from './types';
 import {listWorkers} from './workers';
 
 const WORKER_TIMEOUT_MS = 10_000;
@@ -88,12 +88,13 @@ export class Orchestrator {
             snapshot = await this.#ask(() => handle.query(getDetails));
         } catch (err) {
             if (workflow.status.name === 'RUNNING' || !summary) throw err;
-            return {...summary, definition: await this.#readDefinition(id), sequences: [], suspended: [], active: [], skipped: []};
+            return {...summary, definition: await this.#readDefinition(id), sequences: [], failing: [], active: [], skipped: []};
         }
         const {details, taskWorkflows} = snapshot;
         if (workflow.status.name !== 'RUNNING') return {...details, ...summary, active: []};
         const progress = await this.#findRunning(taskWorkflows);
-        return {...details, active: details.active.map(task => ({...task, ...progress.get(task.id)}))};
+        const addProgress = (tasks: Array<Task>) => tasks.map(task => ({...task, ...progress.get(task.id)}));
+        return {...details, failing: addProgress(details.failing), active: addProgress(details.active)};
     }
 
     // Tasks in the order they run. Needs a worker of the version that ran the job.
@@ -111,12 +112,24 @@ export class Orchestrator {
         return listWorkers(this.client);
     }
 
-    // Gives suspended tasks three new runs. Leave out the task IDs for all of them.
+    // Runs failing tasks again now, and starts their waits over. Leave out the task IDs for all of them.
     async retry(id: string, taskIds?: Array<string>): Promise<Array<string>> {
         return this.#change(id, () => this.client.workflow.getHandle(id).executeUpdate(retryTasks, {args: [taskIds ?? null]}));
     }
 
-    // Accepts that suspended tasks have no output. This can't be undone.
+    // The same for every job, such as after fixing something they all need. Answers with the jobs that had failing tasks.
+    async retryAll(): Promise<Array<JobTasks>> {
+        const jobs = (await this.listJobs()).filter(({failingTasks, status}) => failingTasks > 0 && status !== 'cancelling');
+        return Promise.all(jobs.map(async ({id, name, priority}) => ({id, name, priority, tasks: (await this.retry(id)).length})));
+    }
+
+    // Everything that skipping these tasks would skip: the tasks themselves, and what needs them.
+    async previewSkip(id: string, taskIds: Array<string>): Promise<TaskPage> {
+        await this.#describe(id);
+        return this.#ask(() => this.client.workflow.getHandle(id).query(previewSkip, taskIds));
+    }
+
+    // Accepts that failing tasks, and everything that needs them, have no output. This can't be undone.
     async skip(id: string, taskIds?: Array<string>): Promise<Array<string>> {
         return this.#change(id, () => this.client.workflow.getHandle(id).executeUpdate(skipTasks, {args: [taskIds ?? null]}));
     }
@@ -246,6 +259,6 @@ function summarizeNewJob(id: string, definition: JobDefinition): JobSummary {
         finishedAt: null,
         sequenceCount: definition.sequence ? plan.sequenceCount : 0,
         frames: plan.countFrames(),
-        suspendedTasks: 0,
+        failingTasks: 0,
     };
 }

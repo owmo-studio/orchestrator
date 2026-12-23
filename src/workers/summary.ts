@@ -19,7 +19,6 @@ interface Params {
     environment: Environment;
     profile: WorkerLimits;
     server?: string;
-    outputRoot?: string;
     code?: CodeState;
 }
 
@@ -28,14 +27,13 @@ export function getWorkerTitle(environment: Environment, profileName: string): s
 }
 
 // What a worker shows when it starts.
-export function describeWorker({title, environment, profile, server, outputRoot, code}: Params): string {
+export function describeWorker({title, environment, profile, server, code}: Params): string {
     // Testing code that isn't finished is normal, but in production it would render real frames.
     const warning = environment === 'production' && code ? describeUnreleased(code) : undefined;
     return [
         styleText('bold', title),
         formatFields([
             ['Server', server ?? 'Not set'],
-            ['Output', outputRoot ?? 'Not set'],
             ['Runs', describeLimits(profile)],
             ['Version', VERSION],
         ]),

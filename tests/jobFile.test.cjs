@@ -106,8 +106,8 @@ test('every mistake is listed at once, and each only once', () => {
         '"scripts.work.post[2].path" is missing',
         '"scripts.work.post[2].args" must be a list of texts, such as ["mp4", "20"]',
         '"scripts.job" is not a job setting',
-        '"poolSize" is not a job setting. The pool size and number of runs are the same for every job',
-        '"maxRuns" is not a job setting. The pool size and number of runs are the same for every job',
+        '"poolSize" is not a job setting. The pool size and the waits after a failure are the same for every job',
+        '"maxRuns" is not a job setting. The pool size and the waits after a failure are the same for every job',
         `"outputPath" is in a folder that doesn't exist: ${path.join(root, 'missing')}`,
         `This script doesn't exist: ${path.join(root, 'none.sh')}`,
     ];

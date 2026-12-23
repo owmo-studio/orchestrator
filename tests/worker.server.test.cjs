@@ -10,6 +10,8 @@ const {startServer} = require('./helpers/server.cjs');
 const {isRunning, until} = require('./helpers/until.cjs');
 const {START_TIMEOUT_MS, workerLab} = require('./helpers/worker.cjs');
 
+const NOT_CONNECTED = '/Volumes/owmo-no-such-drive is not connected to this machine. Connect it, then retry';
+
 let server;
 before(async () => {
     server = await startServer();
@@ -74,6 +76,8 @@ test('after a flush, the only worker takes an urgent job first when it is stoppe
     const first = await f.startWorker();
     await until(() => names.filter(started).length === 4, START_TIMEOUT_MS);
     await until(async () => (await Promise.all(jobs.map(job => job.view()))).filter(({active}) => active[0]?.id === 'pre-1').length === POOL_SIZE);
+    // Earlier tests cancelled their jobs without a worker to end them, and a flush would count what those still hold.
+    await until(async () => (await f.orchestrator.listJobs()).length === names.length);
 
     jobs.push(await f.submit({name: 'urgent', priority: 'urgent'}));
     const flush = runCommand('src/clients/jobs.cli.ts', 'flush');
@@ -116,7 +120,7 @@ test('a worker refuses to start while a job from another version is open, and na
         workflowId: 'old-job',
         taskQueue: 'nobody',
         args: [{}],
-        memo: {version: '0.0.1', summary: {name: 'left behind'}},
+        memo: {version: '0.0.1', summary: {id: 'old-job', name: 'left behind'}},
     });
     t.after(() => handle.terminate().catch(() => {}));
     // The list of jobs can be a moment behind.
@@ -126,17 +130,42 @@ test('a worker refuses to start while a job from another version is open, and na
     assert.match(output(), /these jobs from another version are still open\.[^]*\n {4}left behind \(old-job\), from 0\.0\.1/);
 });
 
+test('a job whose drive is missing fails at once and says so, and a job on this machine still runs', async t => {
+    const f = workerLab(t, server);
+    const {output} = await f.startWorker();
+    const away = await f.submitUnchecked({name: 'away', outputPath: '/Volumes/owmo-no-such-drive/away', priority: 'urgent'});
+    const here = await f.submit({name: 'here'});
+    await until(() => f.read('here/started').length === 1, START_TIMEOUT_MS);
+    await until(async () => (await away.view()).failingTasks === 1);
+    const {status, failing} = await away.view();
+    assert.deepEqual([status, failing[0].id, failing[0].error], ['needs-attention', 'setup', NOT_CONNECTED]);
+    assert.match(output(), /\d\d {3}DRIVE MISSING {2}away: folder away, after \ds\n {10}\/Volumes\/owmo-no-such-drive is not connected/);
+    assert.equal(fs.existsSync('/Volumes/owmo-no-such-drive'), false);
+
+    const listed = runCommand('src/clients/jobs.cli.ts', 'view', away.id);
+    assert.match(listed.stdout, /Failing: [^]*\nsetup +setup +failing +1 +in \d+s +\S.* \/Volumes\/owmo-no-such-drive is not connected/, listed.stderr);
+    const retried = runCommand('src/clients/jobs.cli.ts', 'retry');
+    assert.match(retried.stdout, /^Trying again now:\n\nJOB +NAME +PRIORITY +TASKS\nunchecke +away +urgent +1$/m, retried.stderr);
+    await until(() => output().match(/DRIVE MISSING/g).length === 2);
+    await until(async () => (await away.view()).failingTasks === 1);
+    // The question lists everything that needs the folder, and shows even though it gets no answer here.
+    assert.match(
+        runCommand('src/clients/jobs.cli.ts', 'skip', away.id).stderr,
+        /This skips 4 tasks:\n\nsetup +setup\ns1-f1 +execute\ns1-f2 +execute\ns1-f3 +execute\n/,
+    );
+    const skipped = runCommand('src/clients/jobs.cli.ts', 'skip', away.id, '--yes');
+    assert.equal(skipped.stdout, 'Skipped setup\n', skipped.stderr);
+    await until(async () => (await away.view()).status === 'done');
+    await here.cancel();
+});
+
 test('a worker that finds several problems lists them all and takes no work', async t => {
     const f = workerLab(t, server);
     const job = await f.submit();
-    const {exited, output} = await f.startWorker({
-        OUTPUT_ROOT_PATH: '/Volumes/owmo-no-such-drive/art',
-        SCRIPT_TOOLS: 'bash,owmo-no-such-tool',
-    });
+    const {exited, output} = await f.startWorker({SCRIPT_TOOLS: 'bash,owmo-no-such-tool,owmo-other-tool'});
     assert.equal((await exited).code, 1);
     assert.match(output(), /This machine isn't ready/);
-    assert.match(output(), / - The output drive \/Volumes\/owmo-no-such-drive is not connected/);
-    assert.match(output(), / - owmo-no-such-tool isn't installed/);
+    assert.match(output(), / - owmo-no-such-tool isn't installed[^]* - owmo-other-tool isn't installed/);
     assert.deepEqual(f.read('started'), []);
     await job.cancel();
 });
@@ -209,7 +238,7 @@ test('a worker says whether it is for production or a test, and hides what Tempo
     await until(() => output().includes('Ready for work.'), START_TIMEOUT_MS);
     worker.kill('SIGINT');
     assert.equal((await exited).code, 0, output());
-    assert.match(output(), /^Production worker: Scripts\n {2}Server {3}\S+:\d+\n {2}Output {3}\/.+\n {2}Runs {5}4 scripts at a time\n {2}Version {2}\d/);
+    assert.match(output(), /^Production worker: Scripts\n {2}Server {3}\S+:\d+\n {2}Runs {5}4 scripts at a time\n {2}Version {2}\d/);
     assert.doesNotMatch(output(), /Worker state changed|webpack|not polling/);
 });
 

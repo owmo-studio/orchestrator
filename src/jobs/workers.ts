@@ -23,8 +23,6 @@ async function readWorker(client: Client, id: string): Promise<WorkerStatus | un
     const lastSeen = activity?.lastHeartbeatTime?.seconds ? Number(activity.lastHeartbeatTime.seconds) * 1000 : workflow.startTime.getTime();
     // What a lost worker was doing is no longer true.
     const current: WorkerReport =
-        Date.now() - lastSeen > LOST_CONTACT_AFTER_MS
-            ? {state: 'lost-contact', waitingFor: null, running: []}
-            : (report ?? {state: 'ready', waitingFor: null, running: []});
+        Date.now() - lastSeen > LOST_CONTACT_AFTER_MS ? {state: 'lost-contact', running: []} : (report ?? {state: 'ready', running: []});
     return {...info, ...current, lastSeenAt: new Date(lastSeen).toISOString()};
 }

@@ -303,7 +303,7 @@ class Settings {
 
     rejectOthers(): void {
         for (const key of Object.keys(this.#values).filter(key => !this.#known.has(key))) {
-            const reason = /pool|run|attempt|retr/i.test(key) ? '. The pool size and number of runs are the same for every job' : '';
+            const reason = /pool|run|attempt|retr/i.test(key) ? '. The pool size and the waits after a failure are the same for every job' : '';
             this.problems.push(`"${this.name ? `${this.name}.` : ''}${key}" is not a job setting${reason}`);
         }
     }

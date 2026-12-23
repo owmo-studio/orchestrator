@@ -40,7 +40,7 @@ test('submit lists every mistake in a job file before it connects', () => {
         stderr,
         `This job can't be submitted:
   - "width" must be a whole number, 1 or more
-  - "poolSize" is not a job setting. The pool size and number of runs are the same for every job
+  - "poolSize" is not a job setting. The pool size and the waits after a failure are the same for every job
 `,
     );
 });

@@ -3,8 +3,8 @@ import * as dotenv from 'dotenv';
 import {parseArgs} from 'util';
 import {getEnvironment} from '../common/environment';
 import {getTemporalAddress} from '../common/temporalAddress';
-import {splitLines} from '../common/text';
-import {MAX_SUSPENDED} from '../constants';
+import {formatDuration, splitLines} from '../common/text';
+import {MAX_FAILING} from '../constants';
 import {Orchestrator} from '../jobs/orchestrator';
 import {
     PRIORITIES,
@@ -12,8 +12,10 @@ import {
     type FlushResult,
     type JobDetails,
     type JobSummary,
+    type JobTasks,
     type Priority,
     type Task,
+    type TaskPage,
     type TaskState,
     type WorkerStatus,
 } from '../jobs/types';
@@ -25,14 +27,14 @@ const USAGE = `Usage: npm run jobs -- <command>
   list [--all]                    open jobs in the order they run. --all adds finished ones
   view <job>                      one job, with what needs attention and what is running
   tasks <job> [--state <state>] [--sequence <number>] [--limit <count>] [--offset <count>]
-  retry <job> [task ...]          run suspended tasks again. Every one, unless you name some
-  skip <job> [task ...]           carry on without suspended tasks. This can't be undone
+  retry [job] [task ...]          run failing tasks again now. Every one in every job, unless you name some
+  skip <job> [task ...]           carry on without failing tasks and what needs them. This can't be undone
   cancel <job>                    stop a job for good, and keep the files it finished
   pause <job>                     let running tasks finish, and start no more
   resume <job>
   priority <job> <${PRIORITIES.join('|')}>
   flush                           hand out the places in line again, most important job first
-  workers                         every worker, with its drive, its work and when it was last seen
+  workers                         every worker, with its work and when it was last seen
 
 The start of a job's ID is enough. Task states: ${TASK_STATES.join(', ')}.
 --json prints plain data instead of text. --yes skips the question before skip and cancel.
@@ -56,7 +58,7 @@ async function run() {
     if (options.help) return console.log(USAGE);
     if (!['list', 'workers', 'flush', 'view', 'tasks', 'retry', 'skip', 'cancel', 'pause', 'resume', 'priority'].includes(command))
         throw new UsageError(`Unknown command "${command}"`);
-    if (!['list', 'workers', 'flush'].includes(command) && !jobArgument) throw new UsageError(`"${command}" needs a job`);
+    if (!['list', 'workers', 'flush', 'retry'].includes(command) && !jobArgument) throw new UsageError(`"${command}" needs a job`);
 
     const print = (data: unknown, text: string) => console.log(options.json ? JSON.stringify(data, null, 2) : text);
     const orchestrator = await Orchestrator.connect(getTemporalAddress());
@@ -72,6 +74,10 @@ async function run() {
         if (command === 'flush') {
             const flushed = await orchestrator.flush();
             return print(flushed, formatFlush(flushed));
+        }
+        if (command === 'retry' && !jobArgument) {
+            const jobs = await orchestrator.retryAll();
+            return print({jobs}, jobs.length > 0 ? `Trying again now:\n\n${formatJobTasks(jobs)}` : 'Nothing is failing.');
         }
         const id = await orchestrator.findJobId(jobArgument);
         if (command === 'view') {
@@ -91,14 +97,16 @@ async function run() {
         const taskIds = rest.length > 0 && command !== 'priority' ? rest : undefined;
         if (command === 'retry') {
             const tasks = await orchestrator.retry(id, taskIds);
-            return print({id, tasks}, tasks.length > 0 ? `Retrying ${tasks.join(', ')}` : 'Nothing is suspended.');
+            return print({id, tasks}, tasks.length > 0 ? `Retrying ${tasks.join(', ')}` : 'Nothing is failing.');
         }
         if (command === 'skip') {
-            const {suspended} = await orchestrator.getJob(id);
-            const chosen = taskIds ?? suspended.map(task => task.id);
-            if (chosen.length === 0) return print({id, tasks: []}, 'Nothing is suspended.');
-            const question = `Skip ${chosen.join(', ')}? The output will be missing, and this can't be undone.`;
-            if (!options.yes && !(await confirm({message: question, default: false}, {output: process.stderr}))) return;
+            const chosen = taskIds ?? (await orchestrator.getJob(id)).failing.map(task => task.id);
+            if (chosen.length === 0) return print({id, tasks: []}, 'Nothing is failing.');
+            if (!options.yes) {
+                console.error(`${formatSkip(await orchestrator.previewSkip(id, chosen))}\n`);
+                const question = "Skip all of this? The output will be missing, and this can't be undone.";
+                if (!(await confirm({message: question, default: false}, {output: process.stderr}))) return;
+            }
             const tasks = await orchestrator.skip(id, chosen);
             return print({id, tasks}, `Skipped ${tasks.join(', ')}`);
         }
@@ -170,10 +178,10 @@ function formatJobs(jobs: Array<JobSummary>): string {
         job.status + (job.paused && job.status !== 'paused' ? ' (paused)' : ''),
         job.priority,
         formatFrames(job),
-        job.suspendedTasks > 0 ? `${job.suspendedTasks}` : '',
+        job.failingTasks > 0 ? `${job.failingTasks}` : '',
         formatTime(job.submittedAt),
     ]);
-    return formatTable([['JOB', 'NAME', 'STATUS', 'PRIORITY', 'FRAMES', 'SUSPENDED', 'SUBMITTED'], ...rows]);
+    return formatTable([['JOB', 'NAME', 'STATUS', 'PRIORITY', 'FRAMES', 'FAILING', 'SUBMITTED'], ...rows]);
 }
 
 // The first line says what failed, and the last usually why.
@@ -192,11 +200,22 @@ function formatTasks(tasks: Array<Task>): string {
         task.id,
         task.label,
         withWaiting(task.state, task.waitingFor),
-        `${task.runs}`,
+        task.failures > 0 ? `${task.failures}` : '',
+        formatNextTry(task),
         task.machine ?? '',
         formatError(task.error),
     ]);
-    return formatTable([['TASK', 'WORK', 'STATE', 'RUNS', 'MACHINE', 'LAST ERROR'], ...rows]);
+    return formatTable([['TASK', 'WORK', 'STATE', 'FAILED', 'NEXT TRY', 'MACHINE', 'LAST ERROR'], ...rows]);
+}
+
+function formatNextTry({state, retryAt}: Task): string {
+    if (state !== 'failing') return '';
+    return retryAt ? `in ${formatDuration(Math.max(0, Date.parse(retryAt) - Date.now()))}` : 'next in line';
+}
+
+function formatSkip({tasks, total}: TaskPage): string {
+    const more = total > tasks.length ? `\n… and ${total - tasks.length} more` : '';
+    return `This skips ${total} ${total === 1 ? 'task' : 'tasks'}:\n\n${formatTable(tasks.map(({id, label}) => [id, label]))}${more}`;
 }
 
 function withWaiting(text: string, waitingFor: string | null): string {
@@ -205,15 +224,19 @@ function withWaiting(text: string, waitingFor: string | null): string {
 
 function formatFlush({released, given}: FlushResult): string {
     if (released === 0) return 'Nothing was waiting for a worker, so there was nothing to flush.';
-    const rows = given.map(({id, name, priority, tasks}) => [id.slice(0, 8), name, priority, String(tasks)]);
-    return `Flushed ${released} waiting ${released === 1 ? 'task' : 'tasks'}. Next in line:\n\n${formatTable([['JOB', 'NAME', 'PRIORITY', 'TASKS'], ...rows])}`;
+    return `Flushed ${released} waiting ${released === 1 ? 'task' : 'tasks'}. Next in line:\n\n${formatJobTasks(given)}`;
+}
+
+function formatJobTasks(jobs: Array<JobTasks>): string {
+    const rows = jobs.map(({id, name, priority, tasks}) => [id.slice(0, 8), name, priority, String(tasks)]);
+    return formatTable([['JOB', 'NAME', 'PRIORITY', 'TASKS'], ...rows]);
 }
 
 function formatWorkers(workers: Array<WorkerStatus>): string {
     const rows = workers.map(worker => [
         worker.machine,
         worker.profile,
-        worker.state === 'waiting-for-drive' ? `waiting for drive ${worker.waitingFor}` : worker.state.replace('-', ' '),
+        worker.state.replace('-', ' '),
         worker.version,
         worker.running.map(({label, waitingFor}) => withWaiting(label, waitingFor)).join('; '),
         formatTime(worker.lastSeenAt),
@@ -230,12 +253,12 @@ function formatJob(job: JobDetails): string {
         `Output:    ${job.outputPath}`,
         `Submitted: ${formatTime(job.submittedAt)}, with version ${job.version}`,
     ];
-    if (job.suspendedTasks >= MAX_SUSPENDED && !job.finishedAt)
-        lines.push('', `${job.suspendedTasks} tasks are suspended, so nothing new starts until you retry or skip some.`);
+    if (job.failingTasks >= MAX_FAILING && !job.finishedAt)
+        lines.push('', `${job.failingTasks} tasks are failing, so nothing new starts until some of them work or you skip them.`);
     if (job.finishedAt) lines.push(`Finished:  ${formatTime(job.finishedAt)}`);
     for (const [title, tasks] of [
-        ['Needs attention: retry or skip these', job.suspended],
-        ['Running or next', job.active],
+        ['Failing: these keep trying until they work or you skip them', job.failing],
+        ['Running or next', job.active.filter(({id}) => !job.failing.some(task => task.id === id))],
         ['Skipped', job.skipped],
     ] as const) {
         if (tasks.length > 0) lines.push('', title, formatTasks(tasks));

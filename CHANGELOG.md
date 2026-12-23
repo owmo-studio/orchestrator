@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.15.0 — 2026-12-23
+
+### Breaking changes
+
+- A failed task is no longer suspended after three runs. It gives up its place, waits a minute and tries again. The wait doubles each time, up to a day, until the task works or you skip it. `npm run jobs -- tasks <job> --state suspended` is now `--state failing`.
+- Skipping a task also skips everything that needs it: the scripts after it, then the `post` scripts of its sequence and of the job. Before, skipping an encode still ran the script that deletes its frames. The command lists everything it will skip before it asks.
+- Workers no longer check, need or show `OUTPUT_ROOT_PATH`. Each task checks the drive that its own job writes to, so jobs on this machine's own disk run while another drive is missing. `npm run submit` still suggests the folder.
+
+### Features
+
+- `npm run retry` ends every wait in every job at once, such as after fixing a drive or a website. `npm run jobs -- retry <job>` does it for one job.
+- `npm run jobs -- view` shows how often each failing task failed and when it tries next.
+- Failures stand out in a worker's terminal, in red and with a word in capitals. A finished frame that can't be saved repeats every 5 minutes, and shows in the terminal's title until its drive is back.
+
+### Fixes
+
+- A frame that is handed out a second time, after `npm run flush` or a retry, is saved. Before, it was rendered and then thrown away with "The job ended before this was finished".
+- A page that answers with an error, such as 404 or 503, fails its frame straight away instead of at the time limit.
+
 ## 0.14.0 — 2026-12-23
 
 ### Breaking changes

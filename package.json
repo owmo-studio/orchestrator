@@ -1,6 +1,6 @@
 {
     "name": "@owmo/orchestrator",
-    "version": "0.14.0",
+    "version": "0.15.0",
     "private": true,
     "scripts": {
         "server": "bash server/scripts/server.sh start",
@@ -16,6 +16,8 @@
         "jobs:test": "NODE_ENV=test ts-node src/clients/jobs.cli.ts",
         "flush": "NODE_ENV=production ts-node src/clients/jobs.cli.ts flush",
         "flush:test": "NODE_ENV=test ts-node src/clients/jobs.cli.ts flush",
+        "retry": "NODE_ENV=production ts-node src/clients/jobs.cli.ts retry",
+        "retry:test": "NODE_ENV=test ts-node src/clients/jobs.cli.ts retry",
         "clean": "rm -rf ./lib & rm -rf ./out/*",
         "test": "node --test --require ts-node/register tests/*.test.cjs",
         "check": "tsc --noEmit && eslint . --max-warnings 0 && prettier --check . && npm test"

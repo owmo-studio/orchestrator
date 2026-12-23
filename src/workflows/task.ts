@@ -8,31 +8,16 @@ import {
     isCancellation,
     proxyActivities,
     setHandler,
-    sleep,
     TimeoutFailure,
     type ActivityOptions,
 } from '@temporalio/workflow';
 import type * as activities from '../activities';
-import {
-    DRIVE_MISSING,
-    EXECUTE_TIMEOUT,
-    HEARTBEAT_TIMEOUT,
-    MAX_RUNS,
-    RETRY_DELAY,
-    SCRIPT_TIMEOUT,
-    TASK_QUEUE_SCRIPT,
-    TASK_QUEUE_SETUP,
-    WORKER_BUSY,
-    WORKER_STOPPED,
-} from '../constants';
+import {EXECUTE_TIMEOUT, HEARTBEAT_TIMEOUT, SCRIPT_TIMEOUT, TASK_QUEUE_SCRIPT, TASK_QUEUE_SETUP, WORKER_BUSY, WORKER_STOPPED} from '../constants';
 import type {RenderFrame, ScriptExec, TaskOrigin} from '../interfaces';
-import {releaseRequested, taskEnded, taskFailed, type TaskEnded} from '../jobs/messages';
+import {releaseRequested, taskEnded, type TaskEnded} from '../jobs/messages';
 import {getMachineFromIdentity} from '../common/identity';
 import {getExecuteQueue, type JobFile, type TaskFailure, type TaskResult} from '../jobs/types';
 import {isHistoryLong} from './history';
-
-const FIRST_DRIVE_DELAY_MS = 5000;
-const MAX_DRIVE_DELAY_MS = 60_000;
 
 export type Work = {kind: 'setup'; params: {path: string; jobFile?: JobFile}} | {kind: 'script'; params: ScriptExec} | {kind: 'execute'; params: RenderFrame};
 
@@ -44,19 +29,17 @@ export interface TaskInput {
     // Workers take lower numbers first.
     priorityKey: number;
     work: Work;
-    // Runs used before this workflow started.
-    runs?: number;
+    failures: number;
 }
 
-// Runs one task of a job. It is separate from the job, so the job can start afresh while long tasks run.
+// Runs one task of a job until it works or fails once. Its job then decides when it runs again. It is separate from the
+// job, so the job can start afresh while long tasks run.
 export async function task(input: TaskInput): Promise<void> {
-    const {jobId, jobName, id, start, priorityKey} = input;
+    const {jobId, jobName, id, start, priorityKey, failures} = input;
     const job = getExternalWorkflowHandle(jobId);
     // A job that is gone has nobody to tell.
     const end = (ending: TaskEnded) => CancellationScope.nonCancellable(() => job.signal(taskEnded, ending)).catch(() => {});
 
-    let runs = input.runs ?? 0;
-    let handedBack = 0;
     let isReleased = false;
     const work = new CancellationScope();
     setHandler(releaseRequested, () => {
@@ -64,41 +47,24 @@ export async function task(input: TaskInput): Promise<void> {
         work.cancel();
     });
     try {
-        await work.run(runUntilDone);
+        await end(await work.run(runUntilEnd));
     } catch (err) {
         if (!isCancellation(err)) throw err;
-        await end({id, start, runs, outcome: isReleased ? 'released' : 'cancelled'});
+        await end({id, start, outcome: isReleased ? 'released' : 'cancelled'});
         if (!isReleased) throw err;
     }
 
-    async function runUntilDone() {
+    async function runUntilEnd(): Promise<TaskEnded> {
         for (;;) {
             // Machines that hand a task back many times would otherwise fill its history.
-            if (isHistoryLong()) await continueAsNew<typeof task>({...input, runs});
+            if (isHistoryLong()) await continueAsNew<typeof task>(input);
             try {
-                const result = await run(input.work, priorityKey, {jobName, run: runs + 1});
-                await end({id, start, runs: runs + 1, outcome: 'finished', result});
-                return;
+                return {id, start, outcome: 'finished', result: await run(input.work, priorityKey, {jobId, jobName, taskId: id, run: failures + 1})};
             } catch (err) {
                 if (isCancellation(err)) throw err;
                 const type = getFailureType(err);
-                if (type === WORKER_STOPPED || type === WORKER_BUSY) continue;
-                const failure = describeFailure(err);
-                if (type === DRIVE_MISSING) {
-                    handedBack++;
-                } else {
-                    handedBack = 0;
-                    runs++;
-                }
-                if (runs >= MAX_RUNS) {
-                    await end({id, start, runs, outcome: 'suspended', failure});
-                    return;
-                }
-                // Says once what the task is waiting for, however often it's handed back.
-                if (handedBack <= 1) await job.signal(taskFailed, {id, start, runs, failure}).catch(() => {});
+                if (type !== WORKER_STOPPED && type !== WORKER_BUSY) return {id, start, outcome: 'failed', failure: describeFailure(err)};
             }
-            // Another machine may see the drive, or it may take hours to come back.
-            await sleep(handedBack > 0 ? Math.min(FIRST_DRIVE_DELAY_MS * 2 ** (handedBack - 1), MAX_DRIVE_DELAY_MS) : RETRY_DELAY);
         }
     }
 }
@@ -107,7 +73,7 @@ async function run(work: Work, priorityKey: number, origin: TaskOrigin): Promise
     const options: ActivityOptions = {
         startToCloseTimeout: SCRIPT_TIMEOUT,
         heartbeatTimeout: HEARTBEAT_TIMEOUT,
-        // This workflow counts the runs itself, because stopping a worker doesn't use one up.
+        // The job counts the failures and sets the waits, so that a waiting task holds no spot.
         retry: {maximumAttempts: 1},
         // The machine is busy until its work has really stopped.
         cancellationType: ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,

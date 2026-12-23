@@ -1,9 +1,8 @@
 const assert = require('node:assert/strict');
 const {setImmediate: flush} = require('node:timers/promises');
 const {test} = require('node:test');
-const {DriveWatch} = require('../src/workers/driveWatch');
 const {COUNT_AGE_MS, SharedSlot, TURN_MS} = require('../src/workers/sharedSlot');
-const {DriveSlots} = require('../src/workers/slots');
+const {GatedSlot} = require('../src/workers/slots');
 
 const QUEUES = ['dedicated', 'general'];
 const isBusy = err => err.type === 'WorkerBusy';
@@ -122,8 +121,7 @@ test('a worker with one queue never asks, and the order of the queues is up to t
 
 test('a slot is given out only while its queue is open, and a stopping worker stops waiting for it', async t => {
     const f = fixture(t);
-    const drives = new DriveWatch(async () => true);
-    const [dedicated, general] = QUEUES.map(queue => new DriveSlots(1, drives, f.slot.getGate(queue)));
+    const [dedicated, general] = QUEUES.map(queue => new GatedSlot(f.slot.getGate(queue)));
     const stop = new AbortController();
     const given = [];
     const stopped = assert.rejects(dedicated.reserveSlot({}, stop.signal).then(() => given.push('dedicated')));
@@ -136,4 +134,13 @@ test('a slot is given out only while its queue is open, and a stopping worker st
     stop.abort();
     await stopped;
     await assert.rejects(dedicated.reserveSlot({}, stop.signal));
+
+    // A queue has one slot, even while it's open.
+    assert.equal(general.tryReserveSlot(), null);
+    const next = general.reserveSlot({}, new AbortController().signal).then(() => given.push('next'));
+    await flush();
+    assert.deepEqual(given, ['general']);
+    general.releaseSlot();
+    await next;
+    assert.deepEqual(given, ['general', 'next']);
 });

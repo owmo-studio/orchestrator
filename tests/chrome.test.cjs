@@ -56,6 +56,7 @@ let onStarted = () => {};
 before(async () => {
     server = http.createServer((request, response) => {
         if (request.url === '/started') onStarted();
+        response.statusCode = Number(new URL(request.url, 'http://artwork').searchParams.get('http') ?? 200);
         response.setHeader('content-type', 'text/html');
         response.end(artwork);
     });
@@ -127,6 +128,19 @@ test('a canvas too large for Chrome fails instead of publishing an empty PNG', a
 test('an artwork error closes Chrome', async t => {
     const f = fixture(t);
     await assert.rejects(f.start('error'), /artwork failed/);
+    await f.assertNothingLeft([]);
+});
+
+test('a page that answers with an error fails at once, whatever is on it', async t => {
+    const f = fixture(t);
+    const startedAt = Date.now();
+    for (const [code, name] of [
+        [404, 'Not Found'],
+        [503, 'Service Unavailable'],
+    ]) {
+        await assert.rejects(f.start('none', {query: `&http=${code}`}), {message: `The page answered with HTTP ${code} ${name}`});
+    }
+    assert.ok(Date.now() - startedAt < 30_000, 'long before the time limit of a minute');
     await f.assertNothingLeft([]);
 });
 

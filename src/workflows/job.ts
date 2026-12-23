@@ -21,6 +21,7 @@ import {
     getTaskWorkflows,
     jobClosed,
     jobReported,
+    previewSkip,
     reportRequested,
     retryTasks,
     setPaused,
@@ -28,11 +29,9 @@ import {
     skipTasks,
     spotGranted,
     taskEnded,
-    taskFailed,
     tasksLost,
     type SpotGrant,
     type TaskEnded,
-    type TaskFailed,
 } from '../jobs/messages';
 import {JobPlan, type PlanState, type ReadyTask} from '../jobs/plan';
 import {JOB_FILE_FORMAT} from '../jobs/types';
@@ -73,6 +72,7 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
     let crash: unknown;
     // Task workflows that the server hasn't confirmed yet.
     const starting = new Set<string>();
+    const cancelled = new Set<string>();
     let changed = true;
     let publishedSummary = '';
 
@@ -81,7 +81,7 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
 
     function getStatus(): JobStatus {
         if (ending) return isEnded || ending !== 'cancelled' ? ending : 'cancelling';
-        if (plan.countSuspended() > 0) return 'needs-attention';
+        if (plan.countFailing() > 0) return 'needs-attention';
         if (paused) return 'paused';
         // Once every task has ended, the job only has to close.
         return plan.isFinished || plan.listHeld().length > 0 ? 'running' : 'waiting';
@@ -102,7 +102,7 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
             finishedAt,
             sequenceCount: definition.sequence ? plan.sequenceCount : 0,
             frames: plan.countFrames(),
-            suspendedTasks: plan.countSuspended(),
+            failingTasks: plan.countFailing(),
         };
     }
 
@@ -111,7 +111,7 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
             ...summarize(),
             definition,
             sequences: plan.listSequences(),
-            suspended: plan.listSuspended(),
+            failing: plan.listFailing(),
             active: plan.listActive(),
             skipped: plan.listTasks({states: ['skipped']}).tasks,
         };
@@ -150,7 +150,7 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
                         jobName: definition.name,
                         id: ready.id,
                         start: ready.start,
-                        runs: ready.runs,
+                        failures: ready.failures,
                         priorityKey: PRIORITY_KEYS[priority],
                         work: describeWork(definition, workflowId, ready),
                     },
@@ -166,15 +166,16 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
         }
     }
 
-    async function cancelTasks() {
-        await condition(() => starting.size === 0);
-        await Promise.all(
-            plan.listHeld().map(held =>
-                getExternalWorkflowHandle(taskWorkflowId(held))
-                    .cancel()
-                    .catch(() => {}),
-            ),
-        );
+    // Each keeps its spot until its work has really stopped.
+    function cancelTasks() {
+        for (const held of plan.listHeld()) {
+            const id = taskWorkflowId(held);
+            if (!(ending || held.isSkipping) || starting.has(id) || cancelled.has(id)) continue;
+            cancelled.add(id);
+            void getExternalWorkflowHandle(id)
+                .cancel()
+                .catch(() => {});
+        }
     }
 
     async function reportToQueue() {
@@ -192,7 +193,7 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
 
     function changeTasks(change: (ids: Array<string>) => void) {
         return (ids: Array<string> | null) => {
-            const chosen = ids ? [...new Set(ids)] : plan.listSuspended().map(({id}) => id);
+            const chosen = ids ? [...new Set(ids)] : plan.listFailing().map(({id}) => id);
             try {
                 if (ending) throw new Error(`This job has already ended (${ending})`);
                 change(chosen);
@@ -207,6 +208,7 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
     const listTaskWorkflows = () => Object.fromEntries(plan.listHeld().map(held => [held.id, taskWorkflowId(held)]));
     setHandler(getDetails, () => ({details: describe(), taskWorkflows: listTaskWorkflows()}));
     setHandler(getTasks, (filter, runningIds) => plan.listTasks(filter, runningIds));
+    setHandler(previewSkip, ids => plan.previewSkip(ids));
     setHandler(getTaskWorkflows, listTaskWorkflows);
     setHandler(
         retryTasks,
@@ -243,35 +245,20 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
         }),
     );
     setHandler(
-        taskFailed,
-        guard((failed: TaskFailed) => {
-            if (isHeld(failed)) plan.recordFailure(failed.id, failed.runs, failed.failure);
-        }),
-    );
-    setHandler(
         taskEnded,
         guard((end: TaskEnded) => {
             if (!isHeld(end)) return;
-            if (end.outcome === 'finished') {
-                plan.finish(end.id, end.runs, end.result);
-            } else if (end.outcome === 'suspended') {
-                plan.recordFailure(end.id, end.runs, end.failure);
-                plan.suspend(end.id);
-            } else if (ending || end.outcome === 'released') {
-                plan.release(end.id, end.runs);
-            } else {
-                plan.recordFailure(end.id, end.runs, endedOutside('cancelled'));
-                plan.suspend(end.id);
-            }
+            if (end.outcome === 'finished') plan.finish(end.id, end.result);
+            else if (end.outcome === 'failed') plan.fail(end.id, end.failure);
+            else if (ending || end.outcome === 'released') plan.release(end.id);
+            else plan.fail(end.id, endedOutside('cancelled'));
         }),
     );
     setHandler(
         tasksLost,
         guard((ids: Array<string>) => {
             for (const held of plan.listHeld()) {
-                if (!ids.includes(taskWorkflowId(held))) continue;
-                plan.recordFailure(held.id, 0, endedOutside('ended'));
-                plan.suspend(held.id);
+                if (ids.includes(taskWorkflowId(held))) plan.fail(held.id, endedOutside('ended'));
             }
         }),
     );
@@ -282,17 +269,16 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
     });
 
     return CancellationScope.nonCancellable(async () => {
-        let tasksCancelled = false;
         for (;;) {
-            await condition(() => changed);
+            const {nextRetryAt} = plan;
+            if (nextRetryAt === undefined) await condition(() => changed);
+            else await condition(() => changed, Math.max(nextRetryAt - Date.now(), 1));
             changed = false;
+            plan.endWaits(Date.now());
             if (crash) ending = 'failed';
             else if (plan.isFinished) ending ??= 'done';
             if (ending && plan.listHeld().length === 0 && starting.size === 0) break;
-            if (ending && !tasksCancelled) {
-                tasksCancelled = true;
-                void cancelTasks();
-            }
+            cancelTasks();
             publishSummary();
             await reportToQueue();
             if (isHistoryLong() && !ending) {

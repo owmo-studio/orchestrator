@@ -2,8 +2,6 @@ import fs from 'fs';
 import path from 'path';
 import type {Client} from '@temporalio/client';
 import {Chrome} from '../capture/chrome';
-import {callDrive, DriveNotAnswering, getDrive, isMounted} from '../common/drives';
-import {assertDirectoryWritable} from '../common/helpers';
 import {VERSION} from '../common/version';
 import {findJobsFromOtherVersions} from '../jobs/lookup';
 import {listWorkers} from '../jobs/workers';
@@ -12,18 +10,6 @@ const DEFAULT_SCRIPT_TOOLS = 'ffmpeg';
 const SOFTWARE_RENDERERS = /swiftshader|llvmpipe|softpipe|software|basic render/i;
 
 // Each check returns what is wrong, in words that say what to do about it.
-
-export async function checkOutputRoot(outputRoot: string | undefined): Promise<Array<string>> {
-    if (!outputRoot) return ['Set OUTPUT_ROOT_PATH in .env to the folder that jobs are written to, such as /Volumes/Renders'];
-    const drive = getDrive(outputRoot);
-    if (drive && !(await isMounted(drive))) return [`The output drive ${drive} is not connected`];
-    try {
-        await callDrive(() => assertDirectoryWritable(outputRoot));
-        return [];
-    } catch (err) {
-        return [err instanceof DriveNotAnswering ? `The output drive ${drive ?? outputRoot} doesn't answer` : describe(err)];
-    }
-}
 
 // The renderer Chrome draws with, or undefined if it can't draw with WebGL at all.
 export async function readChromeRenderer(): Promise<string | undefined> {

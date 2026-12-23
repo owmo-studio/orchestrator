@@ -37,7 +37,7 @@ export async function flushSpots(client: Client, readQueue: () => Promise<Alloca
     return {released: released.size, given: new Map(given.filter(([, count]) => count > 0))};
 }
 
-// A busy queue may never stand still, and a missing drive can hold up a folder, so this gives up after a while.
+// A busy queue may never stand still, so this gives up after a while.
 async function waitForQueue(readQueue: () => Promise<AllocatorState>, check: (state: AllocatorState) => Promise<boolean>): Promise<AllocatorState> {
     const deadline = Date.now() + WAIT_LIMIT_MS;
     for (;;) {

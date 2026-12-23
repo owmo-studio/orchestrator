@@ -14,22 +14,22 @@ before(async () => {
 });
 after(() => server?.teardown());
 
-test('a drive that hangs neither freezes a worker nor keeps it from stopping', async t => {
+test('a drive that hangs holds up only the jobs that need it, and never the worker itself', async t => {
     const f = workerLab(t, server);
-    const drive = makeDrive(t);
-    const env = {...drive.env, OUTPUT_ROOT_PATH: drive.path};
+    const drive = makeDrive(t, 'hung');
     const options = ['--require', path.join(__dirname, 'helpers/fakeDrive.cjs')];
-    const {worker, exited, output} = await f.startWorker(env, options);
+    const {worker, exited, output} = await f.startWorker(drive.env, options);
     const find = async () => (await f.orchestrator.listWorkers()).find(entry => entry.pid === worker.pid);
-    await until(async () => (await find())?.state === 'ready', START_TIMEOUT_MS);
-    drive.set('hung');
-    await until(async () => (await find()).state === 'waiting-for-drive', 30_000);
-    await until(async () => Date.now() - Date.parse((await find()).lastSeenAt) < 6000);
-    drive.release('on');
-    await until(async () => (await find()).state === 'ready', 30_000);
-    // Long enough for the regular check to get stuck.
-    drive.set('hung');
-    await new Promise(resolve => setTimeout(resolve, 3000));
+    const away = await f.submitUnchecked({name: 'away', outputPath: `${drive.path}/away`});
+    const here = await f.submit({name: 'here'});
+    await until(async () => (await away.view()).failing[0]?.error?.includes('is not connected'), START_TIMEOUT_MS);
+    assert.match(output(), /DRIVE MISSING {2}away: folder away, after \d+s\n.*\/Volumes\/owmo-fake-drive is not connected to this machine/);
+    await until(() => f.read('here/started').length === 1, START_TIMEOUT_MS);
+    assert.ok(Date.now() - Date.parse((await find()).lastSeenAt) < 6000);
+    fs.writeFileSync(path.join(f.root, 'here/finish'), '');
+    await until(() => f.read('here/finished').length === 1);
+
+    // A call on the drive is still open by now.
     const stoppedAt = Date.now();
     worker.kill('SIGINT');
     assert.equal((await exited).signal, 'SIGKILL', output());
@@ -41,10 +41,16 @@ test('a drive that hangs neither freezes a worker nor keeps it from stopping', a
     fs.mkdirSync(path.join(run, 'partial'), {recursive: true});
     fs.writeFileSync(path.join(run, 'worker.json'), JSON.stringify({pid: 1, startedAt: 'earlier'}));
     fs.writeFileSync(path.join(run, 'partial', '.capture-x'), path.join(drive.path, '.capture-x'));
-    const startedAt = Date.now();
-    const next = await f.startWorker(env, options);
-    await next.exited;
-    assert.match(next.output(), / - The output drive \/Volumes\/owmo-fake-drive is not connected/);
-    assert.ok(Date.now() - startedAt < 40_000);
+    const next = await f.startWorker(drive.env, options);
+    await until(() => next.output().includes('Ready for work.'), 40_000);
     assert.ok(fs.existsSync(path.join(run, 'partial', '.capture-x')), 'its record is kept for later');
+
+    // Once the drive is back, one retry is enough.
+    drive.release('on');
+    assert.deepEqual(
+        (await f.orchestrator.retryAll()).map(({name, tasks}) => [name, tasks]),
+        [['away', 1]],
+    );
+    await until(async () => (await away.view()).failingTasks === 0 && fs.existsSync(path.join(drive.files, 'away/job.json')), 30_000);
+    await Promise.all([away.cancel(), here.cancel()]);
 });

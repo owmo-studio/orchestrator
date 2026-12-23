@@ -1,6 +1,6 @@
 import {ApplicationFailure, CancelledFailure, Context, type Info} from '@temporalio/activity';
 import {pause} from '../common/helpers';
-import {withTime} from '../common/logging';
+import {showTrouble} from '../common/logging';
 import {getMachineName} from '../common/machine';
 import {shorten} from '../common/text';
 import {WORKER_STOPPED} from '../constants';
@@ -11,8 +11,8 @@ import {TaskLog} from './taskLog';
 const SERVER_CHECK_INTERVAL_MS = 5000;
 
 export interface RunningTask {
-    // Ends with "/", then the task's ID.
-    workflowId: string;
+    jobId: string;
+    taskId: string;
     label: string;
     // What it can't go on without, such as a drive.
     waitingFor: string | null;
@@ -28,8 +28,8 @@ interface TaskOptions extends TaskOrigin {
 // Both must fail quickly when the server can't be reached.
 export interface Server {
     ping: () => Promise<unknown>;
-    // Whether the server still wants this task's work.
-    isWanted: (info: Info) => Promise<boolean>;
+    // Whether the server still wants this task's work, which belongs to this job.
+    isWanted: (info: Info, jobId: string) => Promise<boolean>;
 }
 
 const running = new Set<RunningTask>();
@@ -66,7 +66,7 @@ async function waitForServer(task: RunningTask, signal: AbortSignal): Promise<vo
 // A cancel can't reach a machine that is offline, so this asks the server before a finished file takes its place.
 export async function confirmWanted(task: RunningTask, signal: AbortSignal): Promise<void> {
     const {info} = Context.current();
-    const isWanted = await askServer(task, signal, () => server.isWanted(info));
+    const isWanted = await askServer(task, signal, () => server.isWanted(info, task.jobId));
     signal.throwIfAborted();
     if (!isWanted) throw new CancelledFailure('The job ended before this was finished');
 }
@@ -79,7 +79,7 @@ async function askServer<T>(task: RunningTask, signal: AbortSignal, question: ()
             task.waitingFor = null;
             return answer;
         } catch {
-            if (!task.waitingFor) console.warn(withTime(`Can't reach the Temporal server. Keeping the result of ${task.label} until it answers.`));
+            if (!task.waitingFor) showTrouble('NO SERVER', `Can't reach the Temporal server. Keeping the result of ${task.label} until it answers.`);
             task.waitingFor = 'the server';
             Context.current().heartbeat();
             await pause(SERVER_CHECK_INTERVAL_MS, signal);
@@ -97,7 +97,7 @@ export async function runTask<T extends object | void>(
     const signal = AbortSignal.any([context.cancellationSignal, stopNow.signal]);
     signal.throwIfAborted();
     const log = new TaskLog(label, origin);
-    const task: RunningTask = {workflowId: context.info.workflowExecution?.workflowId ?? '', label, waitingFor: null, log};
+    const task: RunningTask = {jobId: origin.jobId, taskId: origin.taskId, label, waitingFor: null, log};
     running.add(task);
     const startedAt = Date.now();
     if (!isMinor) log.started();

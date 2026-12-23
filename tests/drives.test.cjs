@@ -4,27 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {setImmediate: flush} = require('node:timers/promises');
 const {test} = require('node:test');
-const {callDrive, DriveNotAnswering, getDrive, hasOpenDriveCalls, isFolderAvailable, isMounted} = require('../src/common/drives');
-const {DriveWatch} = require('../src/workers/driveWatch');
-const {DriveSlots} = require('../src/workers/slots');
-
-const ROOT = '/Volumes/Renders/art';
-
-function fixture(t, mounted = true) {
-    t.mock.timers.enable({apis: ['Date', 'setTimeout']});
-    for (const level of ['log', 'warn']) t.mock.method(console, level, () => {});
-    const drives = {Renders: mounted, Other: true};
-    const watch = new DriveWatch(async drive => drives[path.basename(drive)]);
-    const tick = async ms => {
-        for (let passed = 0; passed < ms; passed += 2000) {
-            t.mock.timers.tick(2000);
-            await flush();
-        }
-    };
-    return {drives, tick, watch};
-}
-const isDriveMissing = err => err.type === 'DriveMissing';
-const signal = new AbortController().signal;
+const {callDrive, DriveUnavailable, getDrive, hasOpenDriveCalls, isFolderAvailable, isMounted, requireDrive} = require('../src/common/drives');
 
 test('only paths under /Volumes are on a drive', () => {
     assert.equal(getDrive('/Volumes/Renders/art/job'), '/Volumes/Renders');
@@ -93,7 +73,7 @@ test('a file call has a time limit, and counts as open until it really ends', as
     let end;
     const call = assert.rejects(
         callDrive(() => new Promise(resolve => (end = resolve))),
-        DriveNotAnswering,
+        DriveUnavailable,
     );
     t.mock.timers.tick(30_000);
     await call;
@@ -104,82 +84,9 @@ test('a file call has a time limit, and counts as open until it really ends', as
     assert.equal(await callDrive(async () => 'answer'), 'answer');
 });
 
-test('a worker waits while its drive is missing, and carries on when it returns', async t => {
-    const {drives, tick, watch} = fixture(t);
-    await watch.start(ROOT);
-    assert.equal(watch.missing, undefined);
-    drives.Renders = false;
-    await tick(2000);
-    assert.equal(watch.missing, '/Volumes/Renders');
-    let ready = false;
-    const waiting = watch.untilReady(signal).then(() => (ready = true));
-    await tick(60 * 60 * 1000);
-    assert.equal(ready, false);
-    drives.Renders = true;
-    await tick(2000);
-    await waiting;
-    assert.equal(watch.missing, undefined);
-    watch.stop();
-});
-
-test("a task for another job's missing drive is handed back, and the worker carries on", async t => {
-    const {drives, watch} = fixture(t);
-    await watch.start(ROOT);
-    await watch.require('/Volumes/Other/job');
-    await watch.require('/Users/me/out');
-    drives.Other = false;
-    await assert.rejects(watch.require('/Volumes/Other/job'), isDriveMissing);
-    assert.equal(watch.missing, undefined);
-    drives.Renders = false;
-    await assert.rejects(watch.require(ROOT), isDriveMissing);
-    assert.equal(watch.missing, '/Volumes/Renders', 'the next task is not taken before the regular check');
-    watch.stop();
-});
-
-test('work that fails because its drive went away is handed back, and other failures are not', async t => {
-    const {drives, watch} = fixture(t);
-    const fail = isGone => async () => {
-        drives.Renders = !isGone;
-        throw new Error('write failed');
-    };
-    await assert.rejects(watch.guard(ROOT, signal, fail(false)), /write failed/);
-    await assert.rejects(watch.guard(ROOT, signal, fail(true)), isDriveMissing);
-    drives.Renders = true;
-    await assert.rejects(watch.guard(ROOT, AbortSignal.abort(), fail(true)), /write failed/);
-    drives.Renders = true;
-    // The drive still counts as connected, but a call on it took too long.
-    const noAnswer = async () => {
-        throw new DriveNotAnswering('no answer');
-    };
-    await assert.rejects(watch.guard(ROOT, signal, noAnswer), isDriveMissing);
-    watch.stop();
-});
-
-test('slots are limited, and none are given out while a drive is missing', async t => {
-    const {drives, tick, watch} = fixture(t);
-    await watch.start(ROOT);
-    const slots = new DriveSlots(2, watch);
-    await slots.reserveSlot({}, signal);
-    assert.ok(slots.tryReserveSlot());
-    assert.equal(slots.tryReserveSlot(), null);
-    let given = 0;
-    const third = slots.reserveSlot({}, signal).then(() => given++);
-    drives.Renders = false;
-    await tick(2000);
-    slots.releaseSlot();
-    await tick(10_000);
-    assert.equal(given, 0);
-    assert.equal(slots.tryReserveSlot(), null);
-    drives.Renders = true;
-    await tick(2000);
-    await third;
-    assert.equal(given, 1);
-
-    const stop = new AbortController();
-    const fourth = slots.reserveSlot({}, stop.signal);
-    stop.abort();
-    await assert.rejects(fourth, {name: 'AbortError'});
-    slots.releaseSlot();
-    assert.ok(slots.tryReserveSlot(), 'a wait that was given up holds no slot');
-    watch.stop();
+test('work that needs a missing drive fails at once and says what to do, and other work carries on', async () => {
+    const drive = '/Volumes/owmo-no-such-drive';
+    const message = `${drive} is not connected to this machine. Connect it, then retry`;
+    for (const target of [drive, `${drive}/job/a`]) await assert.rejects(requireDrive(target), new DriveUnavailable(message));
+    await requireDrive('/Users/me/out');
 });

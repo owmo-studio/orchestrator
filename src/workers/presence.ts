@@ -19,7 +19,7 @@ interface Params {
     getReport: () => WorkerReport;
 }
 
-let getReport: () => WorkerReport = () => ({state: 'ready', waitingFor: null, running: []});
+let getReport: () => WorkerReport = () => ({state: 'ready', running: []});
 const stopped = new AbortController();
 
 // Runs for as long as the worker does.

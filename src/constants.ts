@@ -12,18 +12,16 @@ export const TASK_QUEUE_SCRIPT = 'script';
 export const QUEUE_WORKFLOW_ID = 'orchestrator-queue';
 // How many tasks of each type are handed to workers at once, across all jobs. A new urgent job waits for no more than these.
 export const POOL_SIZE = 10;
-// How often a task may fail before it is suspended and waits for a decision.
-export const MAX_RUNS = 3;
-export const RETRY_DELAY = '5 seconds';
-// A job with this many suspended tasks starts nothing new until some are retried or skipped.
-export const MAX_SUSPENDED = 100;
-// These three failures don't use up one of a task's runs.
+// How long a task waits after it first fails. The wait doubles with each failure, up to the longest.
+export const FIRST_RETRY_WAIT_MS = 60 * 1000;
+export const MAX_RETRY_WAIT_MS = 24 * 60 * 60 * 1000;
+// A job with this many failing tasks starts nothing new until some of them work or are skipped.
+export const MAX_FAILING = 100;
+// These two don't count as failures, and the task goes straight back in line.
 // Marks a task that ended only because its worker was stopped.
 export const WORKER_STOPPED = 'WorkerStopped';
 // Marks a task that a worker handed back because it was already running one that needs the same slot.
 export const WORKER_BUSY = 'WorkerBusy';
-// Marks a task that a machine handed back because it can't see the drive the task writes to.
-export const DRIVE_MISSING = 'DriveMissing';
 // How often to look for jobs and tasks that were ended without telling the queue.
 export const LOST_WORK_CHECK_INTERVAL = '30 seconds';
 // Workers normally keep a copy of each job in memory. That is off because of a fault in Temporal's SDK (1.28.0): asking

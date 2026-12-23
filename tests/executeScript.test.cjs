@@ -40,7 +40,7 @@ test('a script shows when it starts and ends, and its output only in a failure',
     t.mock.restoreAll();
     const failing = fixture(t, 'echo "disk is full" >&2; exit 3');
     await assert.rejects(failing.start(), /Script exited with code 3. Error output: disk is full/);
-    assert.match(failing.logs.at(-1), /test: script test\.sh for seed failed after 0s, run 1 of 3: Script exited with code 3\. Error output: disk is full$/);
+    assert.match(failing.logs.at(-1), /FAILED {2}test: script test\.sh for seed, after 0s\n {10}Script exited with code 3\. Error output: disk is full\n/);
 });
 
 test('a long error output keeps its end', async t => {
