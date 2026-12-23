@@ -69,8 +69,8 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
     let ending: 'done' | 'cancelled' | 'failed' | undefined;
     let isEnded = false;
     let crash: unknown;
-    // Commands sent to Temporal that haven't been confirmed yet.
-    let pending = 0;
+    // Task workflows that the server hasn't confirmed yet.
+    const starting = new Set<string>();
     let changed = true;
     let publishedSummary = '';
 
@@ -137,10 +137,11 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
     }
 
     async function startTask(ready: ReadyTask) {
-        pending++;
+        const id = taskWorkflowId(ready);
+        starting.add(id);
         try {
             await startChild(task, {
-                workflowId: taskWorkflowId(ready),
+                workflowId: id,
                 args: [
                     {
                         jobId: workflowId,
@@ -156,13 +157,13 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
         } catch (err) {
             crash ??= err;
         } finally {
-            pending--;
+            starting.delete(id);
             changed = true;
         }
     }
 
     async function cancelTasks() {
-        await condition(() => pending === 0);
+        await condition(() => starting.size === 0);
         await Promise.all(
             plan.listHeld().map(held =>
                 getExternalWorkflowHandle(taskWorkflowId(held))
@@ -177,7 +178,7 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
         for (const task of plan.listHeld()) held[task.pool].push(taskWorkflowId(task));
         const waiting = perPool(pool => (paused || ending ? 0 : plan.countReady(pool)));
         try {
-            await queue.signal(jobReported, {id: workflowId, priority, submittedAt, waiting, held, queueStartedAt, received});
+            await queue.signal(jobReported, {id: workflowId, priority, submittedAt, waiting, held, starting: [...starting], queueStartedAt, received});
         } catch (err) {
             log.warn('The queue is not running. A worker starts it again', {error: String(err)});
             await sleep(QUEUE_RETRY_DELAY);
@@ -282,7 +283,7 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
             changed = false;
             if (crash) ending = 'failed';
             else if (plan.isFinished) ending ??= 'done';
-            if (ending && plan.listHeld().length === 0 && pending === 0) break;
+            if (ending && plan.listHeld().length === 0 && starting.size === 0) break;
             if (ending && !tasksCancelled) {
                 tasksCancelled = true;
                 void cancelTasks();
@@ -290,7 +291,7 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
             publishSummary();
             await reportToQueue();
             if (workflowInfo().continueAsNewSuggested && !ending) {
-                await condition(() => pending === 0);
+                await condition(() => starting.size === 0);
                 if (!ending && !crash) {
                     await continueAsNew<typeof job>({
                         definition,

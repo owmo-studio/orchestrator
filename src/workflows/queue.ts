@@ -84,15 +84,15 @@ export async function queue(input: QueueInput = {}): Promise<void> {
                 orphanChecks--;
                 await cancelTasks(await findOrphanedTasks());
             }
-            const jobs = allocator.jobIds.map(id => ({id, held: allocator.listHeld(id)}));
-            const closed = new Set(await findClosedWorkflows(jobs.flatMap(({id, held}) => [id, ...held])));
-            for (const {id, held} of jobs) {
+            const jobs = allocator.jobIds.map(id => ({id, started: allocator.listStarted(id)}));
+            const closed = new Set(await findClosedWorkflows(jobs.flatMap(({id, started}) => [id, ...started])));
+            for (const {id, started} of jobs) {
                 if (closed.has(id)) {
                     await dropJob(id);
                     continue;
                 }
                 // The job ignores any that ended normally since it last reported.
-                const lost = held.filter(taskId => closed.has(taskId));
+                const lost = started.filter(taskId => closed.has(taskId));
                 if (lost.length > 0)
                     await getExternalWorkflowHandle(id)
                         .signal(tasksLost, lost)

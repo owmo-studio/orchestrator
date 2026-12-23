@@ -11,6 +11,8 @@ export interface JobReport {
     waiting: PerPool<number>;
     // The workflows of the tasks that hold a spot.
     held: PerPool<Array<string>>;
+    // Those of them that the server may not have created yet.
+    starting: Array<string>;
     // Which queue the job last heard from, and how many spots it has received from it.
     queueStartedAt: number;
     received: PerPool<number>;
@@ -56,6 +58,12 @@ export class SpotAllocator {
     listHeld(jobId: string): Array<string> {
         const job = this.#jobs.get(jobId);
         return job ? POOLS.flatMap(pool => job.held[pool]) : [];
+    }
+
+    // The ones that certainly existed, so one that can't be found has ended.
+    listStarted(jobId: string): Array<string> {
+        const starting = new Set(this.#jobs.get(jobId)?.starting);
+        return this.listHeld(jobId).filter(id => !starting.has(id));
     }
 
     report(report: JobReport): void {

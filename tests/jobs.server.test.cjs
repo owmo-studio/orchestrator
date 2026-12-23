@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const {after, before, describe, test} = require('node:test');
 const {Client, Connection} = require('@temporalio/client');
+const {perPool} = require('../src/jobs/allocator');
 const {ensureQueue, findJobsFromOtherVersions} = require('../src/jobs/lookup');
 const {Orchestrator} = require('../src/jobs/orchestrator');
 const {defineJob} = require('./helpers/jobs.cjs');
@@ -318,6 +319,38 @@ serverTest('a task that is terminated is suspended, and can be retried', {lostWo
     assert.match((await lab.orchestrator.getJob(id)).suspended[0].error, /ended outside the Orchestrator/);
     hold.open();
     await lab.orchestrator.retry(id);
+    await lab.waitFor(id, job => job.status === 'done');
+});
+
+serverTest('a task that the server has not created yet does not count as lost', {workers: {capture: 1}, lostWorkCheckInterval: 200}, async lab => {
+    const hold = gate();
+    lab.run = () => hold.opened;
+    const id = await lab.orchestrator.submit(defineJob({sequence: frames(1)}));
+    await lab.waitFor(id, job => job.active[0]?.id === 's1-f1' && job.active[0].state === 'running');
+    const lostTasks = async () => {
+        const {events} = await lab.client.workflow.getHandle(id).fetchHistory();
+        return events.filter(event => event.workflowExecutionSignaledEventAttributes?.signalName === 'tasksLost').length;
+    };
+    const report = starting => ({
+        id,
+        priority: 'normal',
+        submittedAt: new Date().toISOString(),
+        waiting: perPool(() => 0),
+        held: {...perPool(() => []), capture: [`${id}/s1-f2`]},
+        starting,
+        queueStartedAt: 0,
+        received: perPool(() => 0),
+    });
+    const queue = lab.client.workflow.getHandle('orchestrator-queue');
+    await queue.signal('jobReported', report([`${id}/s1-f2`]));
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    assert.equal(await lostTasks(), 0);
+    // Once its start is confirmed, a task that can't be found really is gone.
+    await waitFor(async () => {
+        await queue.signal('jobReported', report([]));
+        return (await lostTasks()) > 0;
+    }, 'the job to hear about it');
+    hold.open();
     await lab.waitFor(id, job => job.status === 'done');
 });
 

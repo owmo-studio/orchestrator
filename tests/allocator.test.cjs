@@ -8,6 +8,7 @@ const report = (id, waiting, overrides = {}) => ({
     submittedAt: '2030-01-01T00:00:00.000Z',
     waiting: {...perPool(() => 0), ...waiting},
     held: perPool(() => []),
+    starting: [],
     queueStartedAt: 1,
     received: perPool(() => 0),
     ...overrides,
