@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {after, test} = require('node:test');
-const {getOutputRoot, listProjects, makeJobFolderName, makeLabel} = require('../src/common/outputRoot');
+const {findFreeFolder, getOutputRoot, listProjects, makeLabel} = require('../src/common/outputRoot');
 const {checkChrome, checkScriptTools} = require('../src/workers/startupChecks');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'owmo-startup-test-'));
@@ -17,16 +17,25 @@ test('the output folder comes from the settings in production, and is in this re
 
 test('projects are the folders in the output folder, by name', () => {
     const outputs = path.join(root, 'outputs');
-    for (const name of ['symbiosis', 'Entropy', '.hidden', 'entropy-2/2026_01_01_a']) fs.mkdirSync(path.join(outputs, name), {recursive: true});
+    for (const name of ['symbiosis', 'Entropy', '.hidden', 'entropy-2/2026-01-01_a']) fs.mkdirSync(path.join(outputs, name), {recursive: true});
     fs.writeFileSync(path.join(outputs, 'notes.txt'), '');
     assert.deepEqual(listProjects(outputs), ['Entropy', 'entropy-2', 'symbiosis']);
     assert.throws(() => listProjects(path.join(root, 'none')), {code: 'ENOENT'});
 });
 
-test('a label is lowercase with dashes, and a job folder has single underscores between its parts', () => {
+test('a label is lowercase, with dashes between its words', () => {
     const labels = {'n1000 Entropy_b03': 'n1000-entropy-b03', ' LKG  Portrait - 5min ': 'lkg-portrait-5min', 'study-1': 'study-1', '_ -': ''};
     for (const [text, label] of Object.entries(labels)) assert.equal(makeLabel(text), label);
-    assert.match(makeJobFolderName('n1000-entropy-b03', 'an-id'), /^\d{4}_\d{2}_\d{2}_n1000-entropy-b03_an-id$/);
+});
+
+test('a new job gets a folder of its own, with a version if the name is taken', () => {
+    const taken = new Set();
+    const names = [1, 2, 3].map(() => {
+        const folder = findFreeFolder('/renders/entropy', 'study-1', candidate => taken.has(candidate));
+        taken.add(folder);
+        return folder.replace(/\d{4}-\d{2}-\d{2}/, 'DATE');
+    });
+    assert.deepEqual(names, ['/renders/entropy/DATE_study-1', '/renders/entropy/DATE_study-1_v2', '/renders/entropy/DATE_study-1_v3']);
 });
 
 test('Chrome must open and draw with the GPU', async () => {

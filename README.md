@@ -144,7 +144,7 @@ For plain data in scripts, use `npm run -s jobs -- list --json`.
 
 ### Where files go
 
-`npm run submit` asks for a project and a label. The job then makes its own folder, `<project>/<date>_<label>_<job ID>`, such as `entropy/2026_12_31_first-study_<job ID>`. The label becomes lowercase, with dashes for spaces and underscores.
+`npm run submit` asks for a project and a label. The job then makes its own folder, `<project>/<date>_<label>`, such as `entropy/2026-12-31_first-study`. The label becomes lowercase, with dashes for spaces and underscores. If the folder exists, or an open job will make it, the name gets a version: `2026-12-31_first-study_v2`.
 
 The projects are the folders in `OUTPUT_ROOT_PATH`. To add one, make its folder first. You can also choose another folder by its path.
 
@@ -155,6 +155,8 @@ Each job saves its settings as `job.json` in its output folder. Submit that file
 ```bash
 npm run submit -- --file job.json
 ```
+
+It writes to the same folder again. `job.json` also has the `id` and `submittedAt` of the job that wrote it. They're ignored when you submit it, and the new job gets its own.
 
 Everything that is wrong with a file is listed at once, and nothing is submitted until all of it is fixed. A short file looks like this:
 

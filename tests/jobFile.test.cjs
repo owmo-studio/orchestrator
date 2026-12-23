@@ -35,9 +35,9 @@ test('a job file gives the same job again once it is saved and read', () => {
         scripts: {work: {pre: [{path: 'a.sh'}]}, sequence: {post: [{path: 'b.sh', args: ['mp4', '20']}]}, frame: {}, files: {'a.sh': '', 'b.sh': ''}},
     });
     const saved = path.join(root, 'job.json');
-    fs.writeFileSync(saved, JSON.stringify({format: 2, ...checked}));
+    fs.writeFileSync(saved, JSON.stringify({format: 2, id: 'an-id', submittedAt: '2026-12-31T04:00:00.000Z', ...checked}));
     for (const {path: scriptPath} of [scripts.work.pre[0], scripts.sequence.post[0]]) fs.rmSync(scriptPath);
-    assert.deepEqual(readJobFile(saved), checked, 'without the script files');
+    assert.deepEqual(readJobFile(saved), checked, 'without the script files, and without the ID of the job that saved it');
     assert.deepEqual(checkJob(checked), checked);
 });
 

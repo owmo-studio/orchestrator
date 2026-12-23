@@ -39,6 +39,9 @@ export function readJobFile(filePath: string): JobDefinition {
 export function checkJobFile(data: unknown, folder?: string): JobDefinition {
     if (!isPlainObject(data)) throw new InvalidJobError(['A job file must be a JSON object']);
     const {format, randomSeeds, ...settings} = data;
+    // From the job that saved the file. The new one gets its own.
+    delete settings.id;
+    delete settings.submittedAt;
     const job = format === 1 ? convertFormat1(settings) : settings;
     // Its other settings could mean something else.
     if (typeof format === 'number' && format > JOB_FILE_FORMAT) throw new InvalidJobError([`format ${format} is newer than this Orchestrator understands`]);

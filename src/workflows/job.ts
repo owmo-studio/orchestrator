@@ -153,7 +153,7 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
                         start: ready.start,
                         failures: ready.failures,
                         priorityKey: PRIORITY_KEYS[priority],
-                        work: describeWork(definition, workflowId, ready),
+                        work: describeWork(definition, {id: workflowId, submittedAt}, ready),
                     },
                 ],
                 parentClosePolicy: ParentClosePolicy.ABANDON,
@@ -313,8 +313,12 @@ function describeScope({EVENT, SEED, FRAME}: ScriptVariables): string {
     return EVENT === 'frame' && FRAME ? `${SEED} frame ${FRAME}` : SEED;
 }
 
-function describeWork(definition: JobDefinition, jobId: string, {kind, directory, script, variables, seed, frame, isJobTask}: ReadyTask): Work {
-    if (kind === 'setup') return {kind, params: {path: directory, ...(isJobTask && {jobFile: {format: JOB_FILE_FORMAT, ...definition}})}};
+function describeWork(
+    definition: JobDefinition,
+    job: {id: string; submittedAt: string},
+    {kind, directory, script, variables, seed, frame, isJobTask}: ReadyTask,
+): Work {
+    if (kind === 'setup') return {kind, params: {path: directory, ...(isJobTask && {jobFile: {format: JOB_FILE_FORMAT, ...job, ...definition}})}};
     if (kind === 'script') {
         const {path: name, args = []} = script!;
         const text = definition.scripts!.files![name];
@@ -324,7 +328,7 @@ function describeWork(definition: JobDefinition, jobId: string, {kind, directory
     return {
         kind,
         params: {
-            uuid: jobId,
+            uuid: job.id,
             tag,
             seed: seed!,
             url: renderer.url,

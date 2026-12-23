@@ -17,9 +17,12 @@ export function makeLabel(text: string): string {
         .replace(/^-|-$/g, '');
 }
 
-// Only new jobs use this. Older folders have double underscores, and every job keeps the full path it was submitted with.
-export function makeJobFolderName(label: string, id: string): string {
-    return [getDirectoryDateString(), label, id].join('_');
+// The folder for a new job in its project's folder. A name that's taken gets a version at the end, such as `_v2`.
+export function findFreeFolder(project: string, label: string, isTaken: (folder: string) => boolean): string {
+    const first = path.join(project, `${getDirectoryDateString()}_${label}`);
+    let folder = first;
+    for (let version = 2; isTaken(folder); version++) folder = `${first}_v${version}`;
+    return folder;
 }
 
 // The names of the project folders, leaving out hidden ones.

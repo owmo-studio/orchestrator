@@ -38,8 +38,8 @@ export interface JobDefinition {
 
 export const JOB_FILE_FORMAT = 2;
 
-// What `job.json` holds.
-export type JobFile = {format: typeof JOB_FILE_FORMAT} & JobDefinition;
+// What `job.json` holds. The ID and time say which job wrote the folder, and aren't used when the file is submitted again.
+export type JobFile = {format: typeof JOB_FILE_FORMAT; id: string; submittedAt: string} & JobDefinition;
 
 // Each tag has a task queue of its own, because a worker can only choose its work by queue.
 export type ExecuteQueue = `execute-${Tag}`;
