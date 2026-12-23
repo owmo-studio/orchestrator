@@ -14,7 +14,7 @@ Temporal, its web UI and one Postgres database, in Docker. The images are Tempor
 1. Install Docker Desktop and set it to start when you sign in. The server then comes back by itself after a restart.
 2. Run `npm run server`. The first run downloads the images and creates `server/.env` with a new database password.
 3. Copy `server/.env` somewhere safe. The database can't be opened without its password.
-4. On every machine that runs production workers, set `TEMPORAL_ADDRESS` in the repo's own `.env` to this machine, such as `my-server.local:7233`.
+4. On every machine that runs production workers, copy the repo's `.env.example` to `.env`. Set `TEMPORAL_ADDRESS` to this machine, such as `my-server.local:7233`, and `OUTPUT_ROOT_PATH` to the folder that jobs are written to.
 
 The web UI is at http://localhost:8080. The server has no sign-in, so keep it on your home network and never open its ports to the internet.
 
@@ -24,7 +24,7 @@ To change ports or the backup folder, edit `server/.env` and run `npm run server
 
 1. Finish or cancel every job on the old server, then stop your workers.
 2. Stop the old server without deleting its containers or volumes, for example with `docker compose stop` in its folder. Both use port 7233, so only one can run.
-3. Run `npm run server`, then start your workers. Job history starts empty.
+3. Run `npm run server`, then start your workers with `npm run worker`. Job history starts empty.
 4. Keep the old server's data until you're happy with the new one.
 
 ## Back up and restore

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.12.0 — 2026-12-23
+
+### Breaking changes
+
+- The plain commands are now for production, and adding `:test` makes them for testing. **`npm run worker`, `npm run submit` and `npm run jobs` used to mean a test**, so use `worker:test`, `submit:test` and `jobs:test` for that now.
+- `npm run temporal` is now `npm run server:test`. The `.prod` commands are gone.
+
+### Features
+
+- A worker shows whether it's for production or a test when it starts, with its server, output folder and what it runs. The terminal's tab shows it too, and it comes back each time the screen is cleared.
+- A production worker warns you when its code has uncommitted changes or isn't on the `main` branch.
+- `npm run submit` shows every setting of the job, and where it's going, before you confirm. It warns you if no running worker can do the work.
+- `.env.example` lists the settings that production needs.
+- Temporal's routine messages no longer fill the worker's screen. Its warnings and errors still show.
+
 ## 0.11.1 — 2026-12-22
 
 ### Fixes

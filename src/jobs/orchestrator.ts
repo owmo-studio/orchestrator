@@ -4,6 +4,7 @@ import {delay} from '../common/helpers';
 import {getMachineFromIdentity} from '../common/identity';
 import {VERSION} from '../common/version';
 import {TASK_QUEUE_CORE} from '../constants';
+import type {JobType} from '../interfaces';
 import type {JobInput} from '../workflows/job';
 import {compareRunOrder} from './allocator';
 import {checkJob} from './jobFile';
@@ -11,7 +12,7 @@ import {describeWorkflow, ensureQueue, readPayload} from './lookup';
 import {getDetails, getTasks, getTaskWorkflows, retryTasks, setPaused, setPriority, skipTasks, type JobSnapshot} from './messages';
 import {JobPlan} from './plan';
 import type {JobDefinition, JobDetails, JobSummary, Priority, Task, TaskFilter, TaskPage, WorkerStatus} from './types';
-import {listWorkers} from './workers';
+import {findMissingJobTypes, listWorkers} from './workers';
 
 const WORKER_TIMEOUT_MS = 10_000;
 const NO_WORKER = 'No worker answered. Start one, then try again';
@@ -108,6 +109,11 @@ export class Orchestrator {
     // Every worker with what it's doing, by machine.
     async listWorkers(): Promise<Array<WorkerStatus>> {
         return listWorkers(this.client);
+    }
+
+    // The types of work that a job needs and no running worker takes. The job can be submitted, but waits for them.
+    async findMissingJobTypes(job: JobDefinition): Promise<Array<JobType>> {
+        return findMissingJobTypes(job, await this.listWorkers());
     }
 
     // Gives suspended tasks three new runs. Leave out the task IDs for all of them.

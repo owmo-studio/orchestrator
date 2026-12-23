@@ -3,23 +3,26 @@ import * as dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
 import seedrandom from 'seedrandom';
-import {parseArgs} from 'util';
+import {parseArgs, styleText} from 'util';
 import {v4 as uuidv4} from 'uuid';
+import {getEnvironment} from '../common/environment';
 import {getMinimumPadding, parseFrameRanges} from '../common/frameRanges';
 import {doesDirectoryExist, getDirectoryDateString, makeHashStringUsingPRNG} from '../common/helpers';
 import {getOutputRoot} from '../common/outputRoot';
-import {getTemporalAddress} from '../common/temporalAddress';
+import {getTemporalAddress, MissingSettingError} from '../common/temporalAddress';
 import type {CaptureType, ScriptConfig} from '../interfaces';
 import {checkJob, findFrameProblems, findScriptProblems, findSeedProblems, findURLProblems, InvalidJobError, readJobFile} from '../jobs/jobFile';
 import {MAX_PADDING, MAX_SEEDS, MAX_SEQUENCES} from '../constants';
 import {Orchestrator} from '../jobs/orchestrator';
-import {JobPlan} from '../jobs/plan';
 import type {JobDefinition, Priority} from '../jobs/types';
+import {describeJob, describeMissingWorkers} from './describeJob';
 
 dotenv.config({quiet: true});
 
 const USAGE = `Usage: npm run submit                         answer questions about the job
-       npm run submit -- --file job.json      submit a job file. --yes skips the confirmation`;
+       npm run submit -- --file job.json      submit a job file. --yes skips the confirmation
+
+This submits to the production server. Use "npm run submit:test" for the test server.`;
 
 async function run() {
     const {values: options} = parseArgs({
@@ -33,31 +36,28 @@ async function run() {
 
     // A file is checked before connecting, so its mistakes show up even without a server.
     const fromFile = options.file === undefined ? undefined : readJobFile(options.file);
+    const environment = getEnvironment();
     const address = getTemporalAddress();
     const orchestrator = await Orchestrator.connect(address);
     try {
         const id = uuidv4();
         const definition = fromFile ?? (await askForJob(id));
-        console.log(`\n${describe(definition)}\n`);
-        if (!options.yes && !(await confirm({message: `Submit to ${address}?`}))) return console.log('Nothing was submitted.');
+        const warnings = [
+            hasJob(definition.outputPath) && 'This output folder already has a job. Files with the same name will be replaced.',
+            describeMissingWorkers(await orchestrator.findMissingJobTypes(definition), environment),
+        ].filter(warning => typeof warning === 'string');
+        console.log(`\n${describeJob(definition, environment, address)}\n`);
+        for (const warning of warnings) console.log(`${styleText('yellow', warning)}\n`);
+        if (!options.yes && !(await confirm({message: `Submit to ${environment}?`}))) return console.log('Nothing was submitted.');
         await orchestrator.submit(definition, id);
-        console.log(`\nSubmitted "${definition.name}" - ${id}\n`);
+        console.log(`\nSubmitted "${definition.name}" to ${environment} - ${id}\n`);
     } finally {
         await orchestrator.close();
     }
 }
 
-function describe(definition: JobDefinition): string {
-    const {name, priority, captureType, seeds, sequence, width, height, renderer, outputPath} = definition;
-    const {total} = new JobPlan(definition).countFrames();
-    const work = sequence ? `${seeds.length} sequence(s) of frames ${sequence.frames}, ${total} in total` : `${total} still frame(s)`;
-    return [
-        `${name} (${priority} priority, ${captureType === 'captureHeavy' ? 'heavy' : 'ordinary'} captures)`,
-        `  ${work}, ${width} × ${height} px`,
-        `  From ${renderer.url}`,
-        `  To ${outputPath}`,
-        ...(fs.existsSync(path.join(outputPath, 'job.json')) ? ['  This folder already has a job. Files with the same name will be replaced.'] : []),
-    ].join('\n');
+function hasJob(outputPath: string): boolean {
+    return fs.existsSync(path.join(outputPath, 'job.json'));
 }
 
 async function askForJob(id: string): Promise<JobDefinition> {
@@ -264,6 +264,6 @@ run().catch(err => {
         process.exitCode = 130;
         return;
     }
-    console.error(err instanceof InvalidJobError ? err.message : err);
+    console.error(err instanceof InvalidJobError || err instanceof MissingSettingError ? err.message : err);
     process.exitCode = 1;
 });
