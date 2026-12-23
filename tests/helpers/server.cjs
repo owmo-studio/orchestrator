@@ -4,23 +4,23 @@ const {ApplicationFailure, Context} = require('@temporalio/activity');
 const {TestWorkflowEnvironment} = require('@temporalio/testing');
 const {bundleWorkflowCode, NativeConnection, Runtime, Worker} = require('@temporalio/worker');
 const activities = require('../../src/activities');
+const {MAX_CACHED_WORKFLOWS, MAX_WORKFLOW_TASKS} = require('../../src/constants');
 const {ensureQueue} = require('../../src/jobs/lookup');
 const {Orchestrator} = require('../../src/jobs/orchestrator');
 
 const TASK_QUEUES = {capture: 'capture', captureHeavy: 'capture-heavy', script: 'script'};
+// Long, because GitHub's machines are slow. It only matters when something hangs.
+const WAIT_LIMIT_MS = 150_000;
 const SERVER_SETTINGS = ['matching.numTaskqueueReadPartitions=1', 'matching.numTaskqueueWritePartitions=1'];
 
 // A temporary Temporal server on a free port. It never uses a server that is already running.
-async function startServer({namespaces = [], settings = []} = {}) {
+async function startServer({namespaces = []} = {}) {
     Runtime.install({logger: {log() {}, trace() {}, debug() {}, info() {}, warn() {}, error() {}}});
     const installed = spawnSync('which', ['temporal'], {encoding: 'utf8'}).stdout.trim();
     return TestWorkflowEnvironment.createLocal({
         server: {
             executable: installed ? {type: 'existing-path', path: installed} : {type: 'cached-download'},
-            extraArgs: [
-                ...namespaces.flatMap(name => ['--namespace', name]),
-                ...[...SERVER_SETTINGS, ...settings].flatMap(value => ['--dynamic-config-value', value]),
-            ],
+            extraArgs: [...namespaces.flatMap(name => ['--namespace', name]), ...SERVER_SETTINGS.flatMap(value => ['--dynamic-config-value', value])],
         },
     });
 }
@@ -28,8 +28,7 @@ async function startServer({namespaces = [], settings = []} = {}) {
 // A server with a namespace for each test, and the workflows ready to run.
 async function startLabServer(namespaces) {
     const [environment, workflowBundle] = await Promise.all([
-        // Workflows start a new run after far fewer events than usual, so tests cover that too.
-        startServer({namespaces, settings: ['limit.historyCount.suggestContinueAsNew=400']}),
+        startServer({namespaces}),
         bundleWorkflowCode({workflowsPath: require.resolve('../../src/workflows')}),
     ]);
     return {address: environment.address, workflowBundle, stop: () => environment.teardown()};
@@ -70,6 +69,8 @@ async function openLab(server, namespace, {run = async () => {}, workers = {capt
             await Worker.create({
                 ...common,
                 taskQueue: 'core',
+                maxCachedWorkflows: MAX_CACHED_WORKFLOWS,
+                maxConcurrentWorkflowTaskExecutions: MAX_WORKFLOW_TASKS,
                 workflowBundle: server.workflowBundle,
                 activities: {...activities, makeOutputDirectory: fakes.makeOutputDirectory},
             }),
@@ -85,12 +86,23 @@ async function openLab(server, namespace, {run = async () => {}, workers = {capt
         await Promise.all(active.map(({done}) => done));
         active = [];
     };
+    // A worker rebuilds jobs and the queue from their history. If that doesn't give the same result, they are stuck.
+    lab.checkHistories = async () => {
+        async function* histories() {
+            for await (const {workflowId, runId} of lab.client.workflow.list({query: `WorkflowType IN ('job', 'queue')`})) {
+                yield {workflowId, history: await lab.client.workflow.getHandle(workflowId, runId).fetchHistory()};
+            }
+        }
+        for await (const {workflowId, error} of Worker.runReplayHistories({workflowBundle: server.workflowBundle}, histories())) {
+            if (error) throw new Error(`${workflowId} does not match its history`, {cause: error});
+        }
+    };
     lab.close = async () => {
         await lab.stopWorkers();
         await orchestrator.close();
         await connection.close();
     };
-    lab.waitFor = (id, check, timeoutMs = 45_000) =>
+    lab.waitFor = (id, check, timeoutMs = WAIT_LIMIT_MS) =>
         waitFor(
             async () => check(await orchestrator.getJob(id)),
             `job ${id}`,
@@ -103,11 +115,12 @@ async function openLab(server, namespace, {run = async () => {}, workers = {capt
     return lab;
 }
 
-async function waitFor(check, label, timeoutMs = 45_000, describe = async () => undefined) {
+async function waitFor(check, label, timeoutMs = WAIT_LIMIT_MS, describe = async () => undefined) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
         if (await check()) return;
-        await new Promise(resolve => setTimeout(resolve, 50));
+        // Asking about a job makes a worker read its history, so asking more often slows the tests down.
+        await new Promise(resolve => setTimeout(resolve, 250));
     }
     throw new Error(`Timed out waiting for ${label}: ${JSON.stringify(await describe(), null, 2)}`);
 }

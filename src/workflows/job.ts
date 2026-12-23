@@ -36,6 +36,7 @@ import {
 } from '../jobs/messages';
 import {JobPlan, type PlanState, type ReadyTask} from '../jobs/plan';
 import type {JobDefinition, JobDetails, JobStatus, JobSummary, Pool, Priority, TaskFailure} from '../jobs/types';
+import {isHistoryLong} from './history';
 import {task, type Work} from './task';
 
 export interface JobInput {
@@ -200,9 +201,10 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
         };
     }
 
-    setHandler(getDetails, describe);
+    const listTaskWorkflows = () => Object.fromEntries(plan.listHeld().map(held => [held.id, taskWorkflowId(held)]));
+    setHandler(getDetails, () => ({details: describe(), taskWorkflows: listTaskWorkflows()}));
     setHandler(getTasks, (filter, runningIds) => plan.listTasks(filter, runningIds));
-    setHandler(getTaskWorkflows, () => Object.fromEntries(plan.listHeld().map(held => [held.id, taskWorkflowId(held)])));
+    setHandler(getTaskWorkflows, listTaskWorkflows);
     setHandler(
         retryTasks,
         changeTasks(ids => plan.retry(ids)),
@@ -290,7 +292,7 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
             }
             publishSummary();
             await reportToQueue();
-            if (workflowInfo().continueAsNewSuggested && !ending) {
+            if (isHistoryLong() && !ending) {
                 await condition(() => starting.size === 0);
                 if (!ending && !crash) {
                     await continueAsNew<typeof job>({

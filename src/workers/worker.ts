@@ -7,7 +7,7 @@ import {delay} from '../common/helpers';
 import {createTerminalAutoClear, ignoreClosedTerminal, logProcessEvent} from '../common/logging';
 import {getTemporalAddress} from '../common/temporalAddress';
 import {VERSION} from '../common/version';
-import {JOB_TASK_QUEUES, MAX_CORE_ACTIVITIES, TASK_QUEUE_CORE} from '../constants';
+import {JOB_TASK_QUEUES, MAX_CACHED_WORKFLOWS, MAX_CORE_ACTIVITIES, MAX_WORKFLOW_TASKS, TASK_QUEUE_CORE} from '../constants';
 import type {JobType} from '../interfaces';
 import {ensureQueue, findJobsFromOtherVersions} from '../jobs/lookup';
 import {keepAwake} from './keepAwake';
@@ -68,6 +68,8 @@ async function run() {
             workflowsPath: require.resolve('../workflows'),
             activities: {findClosedWorkflows, findOrphanedTasks, listOpenJobs, makeOutputDirectory},
             maxConcurrentActivityTaskExecutions: MAX_CORE_ACTIVITIES,
+            maxCachedWorkflows: MAX_CACHED_WORKFLOWS,
+            maxConcurrentWorkflowTaskExecutions: MAX_WORKFLOW_TASKS,
             shutdownGraceTime: SHUTDOWN_GRACE_TIME,
         }),
     ];

@@ -6,7 +6,7 @@ import {MAX_FRAMES, MAX_SEEDS, MAX_SEQUENCES, TASK_QUEUE_CORE} from '../constant
 import type {JobInput} from '../workflows/job';
 import {compareRunOrder} from './allocator';
 import {describeWorkflow, ensureQueue} from './lookup';
-import {getDetails, getTasks, getTaskWorkflows, retryTasks, setPaused, setPriority, skipTasks} from './messages';
+import {getDetails, getTasks, getTaskWorkflows, retryTasks, setPaused, setPriority, skipTasks, type JobSnapshot} from './messages';
 import {JobPlan} from './plan';
 import type {JobDefinition, JobDetails, JobSummary, Priority, Task, TaskFilter, TaskPage} from './types';
 
@@ -77,23 +77,26 @@ export class Orchestrator {
         const summary = readSummary(workflow);
         if (workflow.status.name === 'COMPLETED') return (await this.client.workflow.getHandle(id).result()) as JobDetails;
         const handle = this.client.workflow.getHandle(id);
-        let details: JobDetails;
+        let snapshot: JobSnapshot;
         try {
-            details = await this.#ask(() => handle.query(getDetails));
+            snapshot = await this.#ask(() => handle.query(getDetails));
         } catch (err) {
             if (workflow.status.name === 'RUNNING' || !summary) throw err;
             return {...summary, definition: await this.#readDefinition(id), sequences: [], suspended: [], active: [], skipped: []};
         }
+        const {details, taskWorkflows} = snapshot;
         if (workflow.status.name !== 'RUNNING') return {...details, ...summary, active: []};
-        const progress = await this.#findRunning(id);
+        const progress = await this.#findRunning(taskWorkflows);
         return {...details, active: details.active.map(task => ({...task, ...progress.get(task.id)}))};
     }
 
     // Tasks in the order they run. Needs a worker of the version that ran the job.
     async listTasks(id: string, filter: TaskFilter = {}): Promise<TaskPage> {
         const {status} = await this.#describe(id);
-        const progress = status.name === 'RUNNING' ? await this.#findRunning(id) : new Map<string, Progress>();
-        const page = await this.#ask(() => this.client.workflow.getHandle(id).query(getTasks, filter, [...progress.keys()]));
+        const handle = this.client.workflow.getHandle(id);
+        const progress =
+            status.name === 'RUNNING' ? await this.#findRunning(await this.#ask(() => handle.query(getTaskWorkflows))) : new Map<string, Progress>();
+        const page = await this.#ask(() => handle.query(getTasks, filter, [...progress.keys()]));
         return {...page, tasks: page.tasks.map(task => (task.state === 'running' ? {...task, ...progress.get(task.id)} : task))};
     }
 
@@ -160,10 +163,9 @@ export class Orchestrator {
     }
 
     // Only the server knows which tasks a worker has picked up.
-    async #findRunning(id: string): Promise<Map<string, Progress>> {
-        const workflowIds = await this.#ask(() => this.client.workflow.getHandle(id).query(getTaskWorkflows));
+    async #findRunning(taskWorkflows: JobSnapshot['taskWorkflows']): Promise<Map<string, Progress>> {
         const entries = await Promise.all(
-            Object.entries(workflowIds).map(async ([taskId, workflowId]) => [taskId, await this.#readProgress(workflowId)] as const),
+            Object.entries(taskWorkflows).map(async ([taskId, workflowId]) => [taskId, await this.#readProgress(workflowId)] as const),
         );
         return new Map(entries.filter((entry): entry is [string, Progress] => entry[1] !== undefined));
     }

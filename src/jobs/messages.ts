@@ -35,7 +35,12 @@ export const retryTasks = defineUpdate<Array<string>, [ids: Array<string> | null
 export const skipTasks = defineUpdate<Array<string>, [ids: Array<string> | null]>('skipTasks');
 export const setPaused = defineUpdate<void, [paused: boolean]>('setPaused');
 export const setPriority = defineUpdate<void, [Priority]>('setPriority');
-export const getDetails = defineQuery<JobDetails>('getDetails');
+// Each question makes a worker read the job's history, so this answers everything a view needs at once.
+export interface JobSnapshot {
+    details: JobDetails;
+    // The workflow of each task that holds a spot, by task ID.
+    taskWorkflows: Record<string, string>;
+}
+export const getDetails = defineQuery<JobSnapshot>('getDetails');
 export const getTasks = defineQuery<TaskPage, [filter: TaskFilter, runningIds: Array<string>]>('getTasks');
-// The workflow of each task that holds a spot, by task ID.
-export const getTaskWorkflows = defineQuery<Record<string, string>>('getTaskWorkflows');
+export const getTaskWorkflows = defineQuery<JobSnapshot['taskWorkflows']>('getTaskWorkflows');

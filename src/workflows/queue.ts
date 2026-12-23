@@ -1,8 +1,9 @@
-import {condition, continueAsNew, getExternalWorkflowHandle, log, proxyActivities, setHandler, sleep, workflowInfo} from '@temporalio/workflow';
+import {condition, continueAsNew, getExternalWorkflowHandle, log, proxyActivities, setHandler, sleep} from '@temporalio/workflow';
 import type * as activities from '../activities';
 import {LOST_WORK_CHECK_INTERVAL, POOL_SIZE} from '../constants';
 import {SpotAllocator, type AllocatorState, type Spot} from '../jobs/allocator';
 import {jobClosed, jobReported, reportRequested, spotGranted, tasksLost} from '../jobs/messages';
+import {isHistoryLong} from './history';
 
 export interface QueueInput {
     carried?: {allocator: AllocatorState; queueStartedAt: number; orphanChecks: number};
@@ -107,7 +108,7 @@ export async function queue(input: QueueInput = {}): Promise<void> {
     for (;;) {
         await condition(() => {
             nextSpot = allocator.next();
-            return nextSpot !== undefined || (workflowInfo().continueAsNewSuggested && sending === 0);
+            return nextSpot !== undefined || (isHistoryLong() && sending === 0);
         });
         if (!nextSpot) break;
         void sendSpot(nextSpot);

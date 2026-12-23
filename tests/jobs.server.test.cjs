@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const os = require('node:os');
 const {after, before, describe, test} = require('node:test');
 const {Client, Connection} = require('@temporalio/client');
 const {perPool} = require('../src/jobs/allocator');
@@ -155,7 +156,8 @@ serverTest('a job of many short sequences keeps its place in the order', {worker
     lab.run = () => hold.opened;
     const low = await lab.orchestrator.submit(defineJob({seeds: ['low'], priority: 'low', sequence: frames(30)}));
     await lab.waitFor(low, job => job.active.length === 10);
-    await lab.orchestrator.submit(defineJob({seeds: Array.from({length: 30}, (_, i) => `high${i}`), priority: 'high', sequence: frames(1)}));
+    const high = await lab.orchestrator.submit(defineJob({seeds: Array.from({length: 30}, (_, i) => `high${i}`), priority: 'high', sequence: frames(1)}));
+    await lab.waitFor(high, job => job.status === 'waiting');
     hold.open();
     await waitFor(async () => lab.log.length === 60, 'every frame');
     const order = lab.log.map(entry => entry.startsWith('high'));
@@ -327,9 +329,10 @@ serverTest('a task that the server has not created yet does not count as lost', 
     lab.run = () => hold.opened;
     const id = await lab.orchestrator.submit(defineJob({sequence: frames(1)}));
     await lab.waitFor(id, job => job.active[0]?.id === 's1-f1' && job.active[0].state === 'running');
-    const lostTasks = async () => {
+    const isCountedAsLost = async () => {
         const {events} = await lab.client.workflow.getHandle(id).fetchHistory();
-        return events.filter(event => event.workflowExecutionSignaledEventAttributes?.signalName === 'tasksLost').length;
+        const signals = events.map(event => event.workflowExecutionSignaledEventAttributes).filter(signal => signal?.signalName === 'tasksLost');
+        return signals.some(({input}) => Buffer.from(input.payloads[0].data).toString().includes('s1-f2'));
     };
     const report = starting => ({
         id,
@@ -344,11 +347,11 @@ serverTest('a task that the server has not created yet does not count as lost', 
     const queue = lab.client.workflow.getHandle('orchestrator-queue');
     await queue.signal('jobReported', report([`${id}/s1-f2`]));
     await new Promise(resolve => setTimeout(resolve, 1500));
-    assert.equal(await lostTasks(), 0);
+    assert.equal(await isCountedAsLost(), false);
     // Once its start is confirmed, a task that can't be found really is gone.
     await waitFor(async () => {
         await queue.signal('jobReported', report([]));
-        return (await lostTasks()) > 0;
+        return isCountedAsLost();
     }, 'the job to hear about it');
     hold.open();
     await lab.waitFor(id, job => job.status === 'done');
@@ -375,6 +378,8 @@ serverTest('one stuck frame does not leave the other workers idle', {workers: {c
 
 serverTest('a job and its order survive the workers restarting', {workers: {capture: 2}}, async lab => {
     const first = await lab.orchestrator.submit(defineJob({sequence: frames(60)}));
+    // Jobs submitted together can reach the queue in either order.
+    await lab.waitFor(first, job => job.frames.active + job.frames.done > 0);
     const second = await lab.orchestrator.submit(defineJob({seeds: ['b'], sequence: frames(20)}));
     await lab.waitFor(first, job => job.frames.done >= 15);
     await lab.stopWorkers();
@@ -412,7 +417,7 @@ serverTest('a new queue picks up the jobs that are already open', {workers: {cap
 
 serverTest('a long job continues in new runs, and each frame still runs once', {workers: {capture: 20, script: 1}}, async lab => {
     const id = await lab.orchestrator.submit(defineJob({seeds: ['a', 'b'], sequence: frames(75), scripts: {sequence: {post: [script('encode')]}}}));
-    await lab.waitFor(id, job => job.status === 'done', 90_000);
+    await lab.waitFor(id, job => job.status === 'done');
     assert.equal(lab.log.length, 152);
     assert.equal(new Set(lab.log.filter(entry => entry !== '/scripts/encode.sh')).size, 150);
     assert.ok(lab.mostRunning <= 11, `${lab.mostRunning} ran at once`);
@@ -478,16 +483,17 @@ serverTest('giving up on a question that no worker answers leaves nothing behind
     await new Promise(resolve => setTimeout(resolve, 1000));
 });
 
-describe('jobs on a temporary Temporal server', {concurrency: 8}, () => {
+describe('jobs on a temporary Temporal server', {concurrency: Math.min(8, os.availableParallelism())}, () => {
     before(async () => {
         server = await startLabServer(Object.keys(tests));
     });
     after(() => server?.stop());
     for (const [namespace, {name, options, body}] of Object.entries(tests)) {
-        test(name, {timeout: 120_000}, async () => {
+        test(name, {timeout: 400_000}, async () => {
             const lab = await openLab(server, namespace, options);
             try {
                 await body(lab);
+                await lab.checkHistories();
             } finally {
                 await lab.close();
             }
