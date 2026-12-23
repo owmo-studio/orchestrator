@@ -138,7 +138,7 @@ async function render(params: RenderFrame, directory: string, signal: AbortSigna
         keepCanvasOnDestroy: true,
     });
     const started = Date.now();
-    const duration = Math.max(1000, Math.min(params.timeout, MAX_RENDER_DURATION_MS[params.captureType]));
+    const duration = Math.max(1000, Math.min(params.timeout, MAX_RENDER_DURATION_MS));
     let stage = 'launch Chrome';
     const timeoutError = () => new Error(`${stage} exceeded render timeout of ${duration}ms`);
     let rejectWait!: (err: Error) => void;

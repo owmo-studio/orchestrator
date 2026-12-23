@@ -14,7 +14,7 @@ const make = params => new MockActivityEnvironment().run(makeOutputDirectory, pa
 
 test('the folder is created with its job file, and can be made again', async () => {
     const directory = path.join(root, 'job');
-    const jobFile = {format: 1, ...defineJob()};
+    const jobFile = {format: 2, ...defineJob()};
     await make({path: directory, jobFile});
     fs.writeFileSync(path.join(directory, 'a.png'), 'kept');
     await make({path: directory, jobFile: {...jobFile, name: 'again'}});

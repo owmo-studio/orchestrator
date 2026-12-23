@@ -25,7 +25,7 @@ function defineJob(overrides = {}) {
     return {
         name: 'test',
         priority: 'normal',
-        captureType: 'capture',
+        tag: 'general',
         outputPath: OUTPUT_PATH,
         seeds: ['a'],
         sequence: frames(3),

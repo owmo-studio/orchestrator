@@ -13,7 +13,7 @@ import {
     upsertMemo,
     workflowInfo,
 } from '@temporalio/workflow';
-import {MAX_RENDER_DURATION_MS, QUEUE_WORKFLOW_ID} from '../constants';
+import {DEFAULT_RENDER_DURATION_MS, QUEUE_WORKFLOW_ID} from '../constants';
 import {perPool} from '../jobs/allocator';
 import {
     getDetails,
@@ -95,7 +95,7 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
             status: getStatus(),
             paused,
             priority,
-            captureType: definition.captureType,
+            tag: definition.tag,
             version,
             outputPath: definition.outputPath,
             submittedAt,
@@ -332,19 +332,19 @@ function describeWork(definition: JobDefinition, jobId: string, {kind, directory
     if (kind === 'script') {
         return {kind, params: {label: describeScope(scriptArgs!), script: script!, execPath: directory, args: scriptArgs}};
     }
-    const {captureType, width, height, frameTimeLimitMinutes, renderer, sequence} = definition;
+    const {tag, width, height, frameTimeLimitMinutes, renderer, sequence} = definition;
     return {
         kind,
         params: {
             uuid: jobId,
-            captureType,
+            tag,
             seed: seed!,
             url: renderer.url,
             width,
             height,
             devicePixelRatio: renderer.devicePixelRatio,
             outputRootPath: directory,
-            timeout: frameTimeLimitMinutes ? frameTimeLimitMinutes * 60 * 1000 : MAX_RENDER_DURATION_MS[captureType],
+            timeout: frameTimeLimitMinutes ? frameTimeLimitMinutes * 60 * 1000 : DEFAULT_RENDER_DURATION_MS[tag],
             frame: sequence ? {fps: sequence.fps, index: frame!, padding: sequence.padding, isPadded: true} : {fps: 1, index: 0, padding: 0, isPadded: false},
         },
     };

@@ -11,7 +11,7 @@ const SCRIPTS = {
 test('shows every setting of a job, with its environment first', () => {
     const job = defineJob({
         name: 'blue study',
-        captureType: 'captureHeavy',
+        tag: 'dedicated',
         outputPath: '/Volumes/Renders/blue',
         seeds: ['a', 'b'],
         sequence: {frames: '0-99', fps: 30, padding: 4, perSeedDirectory: true},
@@ -23,7 +23,7 @@ test('shows every setting of a job, with its environment first', () => {
         `  Environment  Production, my-server.local:7233
   Name         blue study
   Priority     Normal
-  Captures     Heavy
+  Tag          Dedicated
   URL          https://art.test
   Size         640 × 480 px, pixel ratio 1
   Frames       0-99 at 30 fps, with 4-digit numbers

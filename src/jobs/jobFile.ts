@@ -5,9 +5,8 @@ import {countFrames, getMinimumPadding, parseFrameRanges} from '../common/frameR
 import {composeEngineConfigURL, isPlainObject, isValidURL} from '../common/helpers';
 import {MAX_FRAMES, MAX_PADDING, MAX_RENDER_DURATION_MS, MAX_SEED_LENGTH, MAX_SEEDS, MAX_SEQUENCES} from '../constants';
 import type {Script, ScriptConfig} from '../interfaces';
-import {JOB_FILE_FORMAT, PRIORITIES, type JobDefinition} from './types';
+import {JOB_FILE_FORMAT, PRIORITIES, TAGS, type JobDefinition} from './types';
 
-const CAPTURE_TYPES = ['capture', 'captureHeavy'] as const;
 const SEED_PATTERN = /^\w+$/;
 
 // Lists everything that is wrong with a job, so it can be fixed in one go.
@@ -35,19 +34,25 @@ export function readJobFile(filePath: string): JobDefinition {
     return checkJobFile(data);
 }
 
-// Older formats would be converted here.
 export function checkJobFile(data: unknown): JobDefinition {
     if (!isPlainObject(data)) throw new InvalidJobError(['A job file must be a JSON object']);
-    const {format, randomSeeds, ...job} = data;
+    const {format, randomSeeds, ...settings} = data;
+    const job = format === 1 ? convertFormat1(settings) : settings;
     // Its other settings could mean something else.
     if (typeof format === 'number' && format > JOB_FILE_FORMAT) throw new InvalidJobError([`format ${format} is newer than this Orchestrator understands`]);
-    const problems = format === JOB_FILE_FORMAT ? [] : [`"format" must be ${JOB_FILE_FORMAT}`];
+    const problems = format === JOB_FILE_FORMAT || format === 1 ? [] : [`"format" must be ${JOB_FILE_FORMAT}`];
     if (randomSeeds === undefined) return checkJob(job, problems);
     if (job.seeds !== undefined) return checkJob(job, [...problems, 'Use "seeds" or "randomSeeds", not both']);
     const isCount = isWholeNumber(randomSeeds, 1) && randomSeeds <= MAX_SEEDS;
     const seeds = Array.from({length: isCount ? randomSeeds : 1}, () => randomBytes(32).toString('hex'));
     if (!isCount) problems.push(`"randomSeeds" must be a whole number from 1 to ${MAX_SEEDS}`);
     return checkJob({...job, seeds}, problems);
+}
+
+// Format 1 had capture types, which are tags now.
+function convertFormat1({captureType, ...job}: Record<string, unknown>): Record<string, unknown> {
+    if (captureType === undefined) return job;
+    return {...job, tag: captureType === 'capture' ? 'general' : captureType === 'captureHeavy' ? 'dedicated' : captureType};
 }
 
 // Checks a job from anywhere, such as a file, the prompts or a UI, and fills in what it leaves out.
@@ -65,18 +70,15 @@ function readJob(data: unknown, problems: Array<string>): JobDefinition {
 
     const name = job.text('name');
     const priority = job.choice('priority', PRIORITIES, 'normal');
-    const problemsBefore = problems.length;
-    const captureType = job.choice('captureType', CAPTURE_TYPES, 'capture');
-    const isTypeKnown = problems.length === problemsBefore;
+    const tag = job.choice('tag', TAGS, 'general');
     const outputPath = job.text('outputPath').replace(/(?<=.)\/+$/, '');
     if (outputPath && !path.isAbsolute(outputPath)) problems.push('"outputPath" must be a full path that starts with /');
     const seeds = job.list('seeds') as Array<string>;
     const width = job.whole('width', 1);
     const height = job.whole('height', 1);
     const frameTimeLimitMinutes = job.has('frameTimeLimitMinutes') ? job.number('frameTimeLimitMinutes') : undefined;
-    const longestTimeLimit = MAX_RENDER_DURATION_MS[captureType] / 60_000;
-    if (isTypeKnown && (frameTimeLimitMinutes ?? 0) > longestTimeLimit)
-        problems.push(`"frameTimeLimitMinutes" can be up to ${longestTimeLimit} for "${captureType}"`);
+    const longestTimeLimit = MAX_RENDER_DURATION_MS / 60_000;
+    if ((frameTimeLimitMinutes ?? 0) > longestTimeLimit) problems.push(`"frameTimeLimitMinutes" can be up to ${longestTimeLimit}`);
 
     const rendererSettings = job.group('renderer');
     const renderer = {
@@ -111,7 +113,7 @@ function readJob(data: unknown, problems: Array<string>): JobDefinition {
     return {
         name,
         priority,
-        captureType,
+        tag,
         outputPath,
         seeds,
         ...(sequence && {sequence}),

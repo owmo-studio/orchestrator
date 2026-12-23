@@ -1,4 +1,4 @@
-import type {CaptureType, JobType} from './interfaces';
+import type {Tag} from './jobs/types';
 
 // The test server from `npm run server:test`. Its port differs from the production server's, so the two can't be confused.
 export const TEST_TEMPORAL_ADDRESS = 'localhost:7234';
@@ -6,11 +6,7 @@ export const TEST_TEMPORAL_ADDRESS = 'localhost:7234';
 // Task Queues
 export const TASK_QUEUE_CORE = 'core';
 export const TASK_QUEUE_SETUP = 'setup';
-export const JOB_TASK_QUEUES: Record<JobType, string> = {
-    capture: 'capture',
-    captureHeavy: 'capture-heavy',
-    script: 'script',
-};
+export const TASK_QUEUE_SCRIPT = 'script';
 
 // Jobs
 export const QUEUE_WORKFLOW_ID = 'orchestrator-queue';
@@ -21,9 +17,11 @@ export const MAX_RUNS = 3;
 export const RETRY_DELAY = '5 seconds';
 // A job with this many suspended tasks starts nothing new until some are retried or skipped.
 export const MAX_SUSPENDED = 100;
-// These two failures don't use up one of a task's runs.
+// These three failures don't use up one of a task's runs.
 // Marks a task that ended only because its worker was stopped.
 export const WORKER_STOPPED = 'WorkerStopped';
+// Marks a task that a worker handed back because it was already running one that needs the same slot.
+export const WORKER_BUSY = 'WorkerBusy';
 // Marks a task that a machine handed back because it can't see the drive the task writes to.
 export const DRIVE_MISSING = 'DriveMissing';
 // How often to look for jobs and tasks that were ended without telling the queue.
@@ -49,7 +47,7 @@ export const MAX_SEED_LENGTH = 200;
 export const MAX_PADDING = 20;
 
 // Lost Contact
-// How long a capture or script can go without contact before its machine counts as lost. A frame on a
+// How long an execute task or script can go without contact before its machine counts as lost. A frame on a
 // crashed machine waits this long before another machine can take it.
 export const HEARTBEAT_TIMEOUT = '5 minutes';
 
@@ -61,11 +59,12 @@ export const LOST_CONTACT_AFTER_MS = 60 * 1000;
 export const SHUTDOWN_GRACE_TIME = '30 days';
 
 // Render Limits
-export const RENDER_TIMEOUT_MS = 24 * 60 * 60 * 1000 - 60 * 1000;
-// A capture enforces its own render limit, and can then wait a long time for its drive to return.
-export const CAPTURE_TIMEOUT = '30 days';
+export const MAX_RENDER_DURATION_MS = 24 * 60 * 60 * 1000 - 60 * 1000;
+// An execute task enforces its own render limit, and can then wait a long time for its drive to return.
+export const EXECUTE_TIMEOUT = '30 days';
 export const SCRIPT_TIMEOUT = '24 hours';
-export const MAX_RENDER_DURATION_MS: Record<CaptureType, number> = {
-    capture: 8 * 60 * 60 * 1000,
-    captureHeavy: RENDER_TIMEOUT_MS,
+// The limit for a job that sets none.
+export const DEFAULT_RENDER_DURATION_MS: Record<Tag, number> = {
+    general: 8 * 60 * 60 * 1000,
+    dedicated: MAX_RENDER_DURATION_MS,
 };

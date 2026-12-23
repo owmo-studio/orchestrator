@@ -33,7 +33,8 @@ export async function describeWorkflow(client: Client, workflowId: string) {
 // Reads plain data that Temporal returned in its own wrapping.
 export function readPayload<T>(payloads: Array<{data?: Uint8Array | null}> | null | undefined): T | undefined {
     const data = payloads?.[0]?.data;
-    return data ? (JSON.parse(Buffer.from(data).toString('utf-8')) as T) : undefined;
+    // Empty when nothing was sent, such as by a script that only says it's still running.
+    return data?.length ? (JSON.parse(Buffer.from(data).toString('utf-8')) as T) : undefined;
 }
 
 // Work in progress can't be carried over to different code, so it has to end before an upgrade.

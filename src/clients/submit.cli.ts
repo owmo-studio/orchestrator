@@ -10,11 +10,11 @@ import {getMinimumPadding, parseFrameRanges} from '../common/frameRanges';
 import {doesDirectoryExist, getDirectoryDateString, makeHashStringUsingPRNG} from '../common/helpers';
 import {getOutputRoot} from '../common/outputRoot';
 import {getTemporalAddress, MissingSettingError} from '../common/temporalAddress';
-import type {CaptureType, ScriptConfig} from '../interfaces';
+import type {ScriptConfig} from '../interfaces';
 import {checkJob, findFrameProblems, findScriptProblems, findSeedProblems, findURLProblems, InvalidJobError, readJobFile} from '../jobs/jobFile';
 import {MAX_PADDING, MAX_SEEDS, MAX_SEQUENCES} from '../constants';
 import {Orchestrator} from '../jobs/orchestrator';
-import type {JobDefinition, Priority} from '../jobs/types';
+import type {JobDefinition, Priority, Tag} from '../jobs/types';
 import {describeJob} from './describeJob';
 
 dotenv.config({quiet: true});
@@ -162,17 +162,13 @@ async function askForJob(id: string): Promise<JobDefinition> {
     });
     const {scripts} = readScriptConfig(configPath);
 
-    const captureType = await select<CaptureType>({
-        message: 'Where should captures run?',
+    const tag = await select<Tag>({
+        message: 'Which workers can run it?',
         choices: [
-            {name: 'ordinary', value: 'capture', description: 'Any worker whose profile allows "capture"'},
-            {
-                name: 'heavy',
-                value: 'captureHeavy',
-                description: 'Only workers whose profile allows "captureHeavy". Captures wait until one is running',
-            },
+            {name: 'general', value: 'general', description: 'Any worker that takes general work'},
+            {name: 'dedicated', value: 'dedicated', description: 'Only workers that take dedicated work. It waits until one is running'},
         ],
-        default: 'capture',
+        default: 'general',
     });
 
     const name = await input({
@@ -197,7 +193,7 @@ async function askForJob(id: string): Promise<JobDefinition> {
     return checkJob({
         name,
         priority,
-        captureType,
+        tag,
         outputPath,
         seeds,
         sequence,

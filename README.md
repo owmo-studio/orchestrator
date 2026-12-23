@@ -41,22 +41,25 @@ One command runs every kind of work. It uses the `default` profile unless you na
 
 ```bash
 npm run worker
-npm run worker -- --profile HeavyGPU
+npm run worker -- --profile Dedicated
 ```
 
-Profiles are in [`worker.profiles.json`](worker.profiles.json). Each one sets how many of each job type a worker runs at once. Zero, or leaving a job type out, means the worker never takes that work.
+Profiles are in [`worker.profiles.json`](worker.profiles.json). Each one sets which work a worker takes:
 
-| Job type       | Work                                             |
-| -------------- | ------------------------------------------------ |
-| `capture`      | Ordinary frame captures, up to 8 hours each      |
-| `captureHeavy` | Captures submitted as heavy, up to 24 hours each |
-| `script`       | Pre/post scripts                                 |
+| Profile     | `execute`                  | `script` | Use it for                                        |
+| ----------- | -------------------------- | -------- | ------------------------------------------------- |
+| `default`   | `["general"]`              | 2        | Any machine                                       |
+| `Dedicated` | `["dedicated", "general"]` | 2        | The machine that should run your `dedicated` jobs |
+| `Scripts`   | `[]`                       | 4        | A machine that only runs pre/post scripts         |
+
+- **`execute`** lists the job tags the worker takes, most important first. Execute tasks need the whole machine, such as rendering a frame, so a worker runs one at a time, however many tags it has. Start another worker to run more.
+- **`script`** is how many pre/post scripts it runs at once. They are light, and run alongside the execute task.
+
+Leaving either out means the worker never takes that work.
 
 - Every worker also moves jobs along and sets them up, whatever its profile.
-- Heavy captures wait until a worker that allows `captureHeavy` is running.
-- Jobs with pre/post scripts need a worker that allows `script`.
-- A worker runs one capture at a time, counting `capture` and `captureHeavy` together. Start another worker to run more.
-- Each capture gets its own Chrome, which closes when the frame ends.
+- A `dedicated` job waits until a worker that takes `dedicated` is running. Jobs with pre/post scripts need a worker with `script`.
+- Each frame gets its own Chrome, which closes when the frame ends.
 - A Mac stays awake while a worker is running.
 
 ### Before a worker starts
@@ -66,7 +69,7 @@ It checks that this machine can do the work. If anything is wrong, it lists ever
 | Check                                                                      | Workers |
 | -------------------------------------------------------------------------- | ------- |
 | The output drive is connected and writable                                 | All     |
-| Chrome opens and uses the GPU, not software rendering                      | Capture |
+| Chrome opens and uses the GPU, not software rendering                      | Execute |
 | The tools that scripts use are installed                                   | Script  |
 | No other worker, and no open job, uses a different version of Orchestrator | All     |
 
@@ -138,7 +141,7 @@ Everything that is wrong with a file is listed at once, and nothing is submitted
 
 ```json
 {
-    "format": 1,
+    "format": 2,
     "name": "blue study",
     "outputPath": "/Volumes/Renders/blue-study",
     "seeds": ["0a1b", "2c3d"],
@@ -151,16 +154,16 @@ Everything that is wrong with a file is listed at once, and nothing is submitted
 
 Leave out `sequence` for one still frame per seed. These settings are optional:
 
-| Setting                     | Meaning                                                                  | Otherwise                |
-| --------------------------- | ------------------------------------------------------------------------ | ------------------------ |
-| `priority`                  | `urgent`, `high`, `normal` or `low`                                      | `normal`                 |
-| `captureType`               | `capture` or `captureHeavy`                                              | `capture`                |
-| `randomSeeds`               | How many random seeds to make, instead of `seeds`                        |                          |
-| `frameTimeLimitMinutes`     | Stops a frame that takes longer, and counts it as a failed run           | 8 hours, or 24 for heavy |
-| `scripts`                   | Scripts to run before and after, in the same form as the pre/post config | None                     |
-| `sequence.padding`          | Digits in the frame numbers                                              | Fits the highest frame   |
-| `sequence.perSeedDirectory` | Gives each seed its own folder                                           | `true`                   |
-| `renderer.devicePixelRatio` | Pixels rendered for each pixel of the page                               | 1                        |
+| Setting                     | Meaning                                                                       | Otherwise                      |
+| --------------------------- | ----------------------------------------------------------------------------- | ------------------------------ |
+| `priority`                  | `urgent`, `high`, `normal` or `low`                                           | `normal`                       |
+| `tag`                       | `general` or `dedicated`: which workers can run its frames                    | `general`                      |
+| `randomSeeds`               | How many random seeds to make, instead of `seeds`                             |                                |
+| `frameTimeLimitMinutes`     | Stops a frame that takes longer, and counts it as a failed run. 1,439 at most | 8 hours, or 24 for `dedicated` |
+| `scripts`                   | Scripts to run before and after, in the same form as the pre/post config      | None                           |
+| `sequence.padding`          | Digits in the frame numbers                                                   | Fits the highest frame         |
+| `sequence.perSeedDirectory` | Gives each seed its own folder                                                | `true`                         |
+| `renderer.devicePixelRatio` | Pixels rendered for each pixel of the page                                    | 1                              |
 
 The last part of `outputPath` is created if needed. If it exists, files with the same name are replaced.
 
@@ -181,7 +184,9 @@ A machine that crashes or loses contact uses up a run. Stopping a worker doesn't
 | `normal` | Everyday work                   | In the order submitted               |
 | `low`    | Work you'll look at later       | Only while no other job has work due |
 
-Up to 10 tasks of each type (`capture`, `captureHeavy`, `script`) are handed to workers at a time, across all jobs. Each free spot goes to the job with the highest priority, then the one submitted first. A job hands out all of one sequence's frames before the next sequence starts. The limit is `POOL_SIZE` in [`constants.ts`](src/constants.ts).
+Priority applies within each tag. A worker that takes both always runs waiting `dedicated` tasks before `general` ones, even urgent ones. To run general work there first, stop the worker and start it with the `default` profile.
+
+Up to 10 `general`, 10 `dedicated` and 10 script tasks are handed to workers at a time, across all jobs. Each free spot goes to the job with the highest priority, then the one submitted first. A job hands out all of one sequence's frames before the next sequence starts. The limit is `POOL_SIZE` in [`constants.ts`](src/constants.ts).
 
 A new job waits for a spot if all 10 are taken, even if it's urgent. To let it in sooner, flush the queue after you submit it:
 
@@ -192,6 +197,12 @@ npm run flush
 This takes back the spot of every task that no worker has started, and gives the spots out again by priority. Running work carries on, and the next free worker takes the most important task. Flush after raising a job's priority too. If a job has scripts that run before its frames, flush once they're done, because only tasks that can start now get a spot.
 
 If you can't wait for a worker to finish, flush first, then press Ctrl+C twice on a worker and start it again. The work it dropped keeps its spot and starts over later.
+
+#### One execute task at a time
+
+Temporal gives each task queue its own slots, so a worker with two tags would normally run a task from both. Here the two share one slot ([`sharedSlot.ts`](src/workers/sharedSlot.ts)). When a task ends, the worker asks the server whether more important work is waiting, and then takes its next task from only that queue.
+
+A `dedicated` task can still arrive just after a `general` one started. The worker hands it back, which uses up no run, and takes it next. So a dedicated job waits for the frame that is running, and sometimes for one more.
 
 ### In code
 

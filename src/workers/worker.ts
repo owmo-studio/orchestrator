@@ -11,25 +11,25 @@ import {ignoreClosedTerminal, logProcessEvent, setTerminalTitle} from '../common
 import {getOutputRoot} from '../common/outputRoot';
 import {findTemporalAddress, getTemporalAddress} from '../common/temporalAddress';
 import {
-    JOB_TASK_QUEUES,
     MAX_CACHED_WORKFLOWS,
     MAX_CORE_ACTIVITIES,
     MAX_SETUP_ACTIVITIES,
     MAX_WORKFLOW_TASKS,
     SHUTDOWN_GRACE_TIME,
     TASK_QUEUE_CORE,
+    TASK_QUEUE_SCRIPT,
     TASK_QUEUE_SETUP,
 } from '../constants';
-import type {JobType} from '../interfaces';
 import {ensureQueue} from '../jobs/lookup';
-import type {WorkerReport} from '../jobs/types';
+import {getExecuteQueue, type WorkerReport} from '../jobs/types';
 import {DriveWatch} from './driveWatch';
 import {keepAwake} from './keepAwake';
 import {installLogger} from './logger';
 import {forgetCrashedWorkers, startPresence} from './presence';
 import {DEFAULT_PROFILE, loadProfile} from './profiles';
 import {listRunningTasks, setServer, stopRunningTasks} from './runningTasks';
-import {createServer} from './server';
+import {createServer, hasWaitingTasks} from './server';
+import {SharedSlot} from './sharedSlot';
 import {handleEarlyStopSignals, handleStopSignals, leave} from './shutdown';
 import {createTuner} from './slots';
 import {checkChrome, checkOutputRoot, checkScriptTools, checkVersions} from './startupChecks';
@@ -37,12 +37,6 @@ import {describeWorker, getWorkerTitle, readCodeState} from './summary';
 import {WorkerRun} from './workerRun';
 
 dotenv.config({quiet: true});
-
-const JOB_ACTIVITIES: Record<JobType, object> = {
-    capture: {snapshotCanvasArchiveDownloads},
-    captureHeavy: {snapshotCanvasArchiveDownloads},
-    script: {executeScript},
-};
 
 // A running task learns that it was cancelled when it sends a heartbeat, so this sets how long that takes.
 const HEARTBEAT_OPTIONS = {
@@ -62,7 +56,6 @@ async function run(): Promise<void> {
         },
     });
     const profile = loadProfile(args.profile);
-    const jobTypes = (Object.keys(JOB_ACTIVITIES) as Array<JobType>).filter(jobType => profile[jobType] > 0);
 
     const environment = getEnvironment();
     const outputRoot = getOutputRoot();
@@ -82,7 +75,7 @@ async function run(): Promise<void> {
     const connecting = connect();
     const problems = await Promise.all([
         checkOutputRoot(outputRoot),
-        profile.capture + profile.captureHeavy > 0 ? checkChrome() : [],
+        profile.execute.length > 0 ? checkChrome() : [],
         profile.script > 0 ? checkScriptTools() : [],
         connecting.then(
             ({client}) => forgetCrashedWorkers(client).then(() => checkVersions(client)),
@@ -103,7 +96,7 @@ async function run(): Promise<void> {
     await drives.start(outputRoot!);
 
     const workers = [
-        // Every worker moves jobs along, so this never waits for a drive or behind a capture or script.
+        // Every worker moves jobs along, so this never waits for a drive or behind an execute task or script.
         await Worker.create({
             connection,
             taskQueue: TASK_QUEUE_CORE,
@@ -122,15 +115,22 @@ async function run(): Promise<void> {
             shutdownGraceTime: SHUTDOWN_GRACE_TIME,
         }),
     ];
-    for (const jobType of jobTypes) {
+    const taskOptions = {...HEARTBEAT_OPTIONS, connection, shutdownGraceTime: SHUTDOWN_GRACE_TIME} satisfies Partial<WorkerOptions>;
+    const slot = new SharedSlot(profile.execute.map(getExecuteQueue), queue => hasWaitingTasks(client, connection, queue));
+    for (const taskQueue of slot.queues) {
+        const activities = {
+            snapshotCanvasArchiveDownloads: (...args: Parameters<typeof snapshotCanvasArchiveDownloads>) =>
+                slot.run(taskQueue, () => snapshotCanvasArchiveDownloads(...args)),
+        };
+        workers.push(await Worker.create({...taskOptions, activities, taskQueue, tuner: createTuner(1, drives, slot.getGate(taskQueue))}));
+    }
+    if (profile.script > 0) {
         workers.push(
             await Worker.create({
-                ...HEARTBEAT_OPTIONS,
-                activities: JOB_ACTIVITIES[jobType],
-                connection,
-                taskQueue: JOB_TASK_QUEUES[jobType],
-                tuner: createTuner(profile[jobType], drives),
-                shutdownGraceTime: SHUTDOWN_GRACE_TIME,
+                ...taskOptions,
+                activities: {executeScript},
+                taskQueue: TASK_QUEUE_SCRIPT,
+                tuner: createTuner(profile.script, drives),
             }),
         );
     }
@@ -157,6 +157,7 @@ async function run(): Promise<void> {
 
     try {
         const running = Promise.all(workers.map(worker => worker.run()));
+        slot.start();
         console.log('Ready for work.');
         await running;
     } catch (err) {

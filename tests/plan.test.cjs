@@ -3,7 +3,7 @@ const {test} = require('node:test');
 const {JobPlan} = require('../src/jobs/plan');
 const {defineJob, OUTPUT_PATH} = require('./helpers/jobs.cjs');
 
-const POOLS = ['setup', 'script', 'capture', 'captureHeavy'];
+const POOLS = ['setup', 'script', 'execute-general', 'execute-dedicated'];
 const result = {machine: 'm1', startedAt: 1000, finishedAt: 2000};
 const script = name => ({path: `/scripts/${name}.sh`});
 
@@ -66,7 +66,7 @@ test('every task of a sequence job runs once, in order', () => {
     assert.equal(plan.isFinished, true);
 });
 
-test('scripts and captures get the folders and arguments they always had', () => {
+test('scripts and frames get the folders and arguments they always had', () => {
     const plan = openPlan(
         defineJob({
             seeds: ['a'],
@@ -100,9 +100,9 @@ test('scripts and captures get the folders and arguments they always had', () =>
 
 test('one sequence is handed out in full before the next one starts', () => {
     const plan = openPlan(defineJob({seeds: ['a', 'b', 'c']}));
-    assert.equal(plan.countReady('capture'), 9);
+    assert.equal(plan.countReady('execute-general'), 9);
     assert.deepEqual(
-        takeAll(plan, 'capture').map(({id}) => id),
+        takeAll(plan, 'execute-general').map(({id}) => id),
         ['s1-f1', 's1-f2', 's1-f3', 's2-f1', 's2-f2', 's2-f3', 's3-f1', 's3-f2', 's3-f3'],
     );
 });
@@ -141,11 +141,11 @@ test('folders are made ahead of time, and frames still start in the order of the
         ids,
     );
     for (const id of ids.slice(1)) plan.finish(id, 1, result);
-    assert.equal(plan.countReady('capture'), 0, 'the first sequence has no folder yet');
-    assert.equal(plan.take('capture'), undefined);
+    assert.equal(plan.countReady('execute-general'), 0, 'the first sequence has no folder yet');
+    assert.equal(plan.take('execute-general'), undefined);
     plan.finish('s1-setup', 1, result);
-    assert.equal(plan.countReady('capture'), 10);
-    assert.equal(plan.take('capture').id, 's1-f1');
+    assert.equal(plan.countReady('execute-general'), 10);
+    assert.equal(plan.take('execute-general').id, 's1-f1');
 });
 
 test('a sequence whose folder failed holds up no other sequence', () => {
@@ -153,7 +153,7 @@ test('a sequence whose folder failed holds up no other sequence', () => {
     takeAll(plan, 'setup');
     plan.finish('s2-setup', 1, result);
     plan.suspend('s1-setup');
-    assert.equal(plan.take('capture').id, 's2-f1');
+    assert.equal(plan.take('execute-general').id, 's2-f1');
 });
 
 test('a job never asks for a spot it has no use for, whatever happens to its tasks', () => {
@@ -201,22 +201,22 @@ test('a job never asks for a spot it has no use for, whatever happens to its tas
 test('a job with too many suspended tasks starts nothing new until some are dealt with', () => {
     const plan = openPlan(defineJob({sequence: {frames: '1-5000', fps: 24, padding: 4, perSeedDirectory: false}}));
     for (let i = 0; i < 100; i++) {
-        const {id} = plan.take('capture');
+        const {id} = plan.take('execute-general');
         plan.recordFailure(id, 3, {message: 'x'.repeat(50_000), machine: 'm1', failedAt: 1});
         plan.suspend(id);
     }
-    assert.equal(plan.countReady('capture'), 0);
-    assert.equal(plan.take('capture'), undefined);
+    assert.equal(plan.countReady('execute-general'), 0);
+    assert.equal(plan.take('execute-general'), undefined);
     assert.ok(JSON.stringify(plan.state).length < 300_000);
     plan.skip(['s1-f1']);
-    assert.equal(plan.take('capture').id, 's1-f101');
+    assert.equal(plan.take('execute-general').id, 's1-f101');
     plan.retry(['s1-f2']);
-    assert.equal(plan.take('capture').id, 's1-f2');
+    assert.equal(plan.take('execute-general').id, 's1-f2');
 });
 
 test('a long error keeps its start, and the end that usually holds the cause', () => {
     const plan = openPlan(defineJob());
-    plan.take('capture');
+    plan.take('execute-general');
     plan.recordFailure('s1-f1', 1, {message: `Script exited with code 1. ${'banner '.repeat(2000)}No such encoder`, machine: 'm1', failedAt: 1});
     const {error} = plan.listActive()[0];
     assert.ok(error.length < 2100);
@@ -225,7 +225,7 @@ test('a long error keeps its start, and the end that usually holds the cause', (
 
 test('tasks that a worker has picked up are listed as running', () => {
     const plan = openPlan(defineJob());
-    takeAll(plan, 'capture');
+    takeAll(plan, 'execute-general');
     assert.deepEqual(
         plan.listTasks({states: ['running']}, ['s1-f2']).tasks.map(({id, state}) => [id, state]),
         [['s1-f2', 'running']],
@@ -235,16 +235,16 @@ test('tasks that a worker has picked up are listed as running', () => {
 
 test('frames that were stopped by a cancel are not counted as active', () => {
     const plan = openPlan(defineJob());
-    for (const {id} of takeAll(plan, 'capture')) plan.release(id, 0);
+    for (const {id} of takeAll(plan, 'execute-general')) plan.release(id, 0);
     assert.deepEqual(plan.countFrames(), {total: 3, waiting: 3, active: 0, suspended: 0, skipped: 0, done: 0});
 });
 
 test('a suspended frame holds back only what needs it, and runs first once it is retried', () => {
     const plan = openPlan(defineJob({seeds: ['a', 'b'], scripts: {sequence: {post: [script('encode')]}}}));
-    plan.take('capture');
+    plan.take('execute-general');
     plan.recordFailure('s1-f1', 3, {message: 'broken', machine: 'm2', failedAt: 5000});
     plan.suspend('s1-f1');
-    const first = plan.take('capture');
+    const first = plan.take('execute-general');
     assert.equal(first.id, 's1-f2');
     assert.deepEqual(
         plan.listSuspended().map(({id, error, runs, state, machine, finishedAt}) => ({id, error, runs, state, machine, finishedAt})),
@@ -254,19 +254,19 @@ test('a suspended frame holds back only what needs it, and runs first once it is
     plan.finish(first.id, 1, result);
 
     plan.retry(['s1-f1']);
-    const retried = plan.take('capture');
+    const retried = plan.take('execute-general');
     assert.deepEqual([retried.id, retried.start], ['s1-f1', 2]);
     assert.equal(plan.listActive()[0].runs, 0);
     assert.equal(plan.listActive()[0].error, 'broken');
     plan.finish('s1-f1', 1, result);
     assert.equal(plan.take('script'), undefined, 'frame 3 is still to come');
-    plan.finish(plan.take('capture').id, 1, result);
+    plan.finish(plan.take('execute-general').id, 1, result);
     assert.equal(plan.take('script').id, 's1-post-1');
 });
 
 test('skipping a frame lets its sequence go on, skips the scripts that need it, and is final', () => {
     const plan = openPlan(defineJob({scripts: {frame: {post: [script('convert')]}, sequence: {post: [script('encode')]}}}));
-    plan.take('capture');
+    plan.take('execute-general');
     plan.suspend('s1-f1');
     const order = runAll(plan);
     assert.deepEqual([...order].sort(), ['s1-f2', 's1-f2-post-1', 's1-f3', 's1-f3-post-1']);
@@ -285,7 +285,7 @@ test('skipping a frame lets its sequence go on, skips the scripts that need it, 
 
 test('retry and skip change nothing when one of the tasks is wrong', () => {
     const plan = openPlan(defineJob());
-    plan.take('capture');
+    plan.take('execute-general');
     plan.suspend('s1-f1');
     for (const change of ['retry', 'skip']) assert.throws(() => plan[change](['s1-f1', 's1-f2']), /s1-f2 is waiting/);
     assert.deepEqual(
@@ -327,14 +327,14 @@ test('a plan can be saved as plain data at any point, and carries on the same', 
 
 test('tasks can be listed by state, sequence and page', () => {
     const plan = openPlan(defineJob({seeds: ['a', 'b']}));
-    plan.finish(plan.take('capture').id, 2, result);
-    plan.take('capture');
+    plan.finish(plan.take('execute-general').id, 2, result);
+    plan.take('execute-general');
     assert.equal(plan.listTasks().total, 7);
     assert.deepEqual(plan.listTasks({states: ['done'], sequence: 1}).tasks, [
         {
             id: 's1-f1',
-            kind: 'capture',
-            label: 'capture',
+            kind: 'execute',
+            label: 'execute',
             sequence: 1,
             frame: 1,
             seed: 'a',
@@ -358,7 +358,7 @@ test('tasks can be listed by state, sequence and page', () => {
 test('a very large job stays small to save and quick to list', () => {
     const seeds = Array.from({length: 1000}, (_, i) => `${i}`.padStart(64, '0'));
     const plan = openPlan(defineJob({seeds, sequence: {frames: '1-1000', fps: 24, padding: 4, perSeedDirectory: false}}));
-    for (let i = 0; i < 20_000; i++) plan.finish(plan.take('capture').id, 1, result);
+    for (let i = 0; i < 20_000; i++) plan.finish(plan.take('execute-general').id, 1, result);
     assert.ok(JSON.stringify(plan.state).length < 500_000);
     const started = performance.now();
     assert.equal(plan.listTasks({states: ['suspended']}).total, 0);

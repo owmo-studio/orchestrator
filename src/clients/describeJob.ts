@@ -8,13 +8,13 @@ const MAX_SEEDS_SHOWN = 5;
 
 // Everything a job is about to do, to check before it's submitted.
 export function describeJob(job: JobDefinition, environment: Environment, address: string): string {
-    const {name, priority, captureType, seeds, sequence, width, height, renderer, frameTimeLimitMinutes, outputPath} = job;
+    const {name, priority, tag, seeds, sequence, width, height, renderer, frameTimeLimitMinutes, outputPath} = job;
     const scripts = describeScripts(job);
     return formatFields([
         ['Environment', `${capitalize(environment)}, ${address}`],
         ['Name', name],
         ['Priority', capitalize(priority)],
-        ['Captures', captureType === 'captureHeavy' ? 'Heavy' : 'Ordinary'],
+        ['Tag', capitalize(tag)],
         ['URL', renderer.url],
         ['Size', `${width} × ${height} px, pixel ratio ${renderer.devicePixelRatio}`],
         ['Frames', describeFrames(job)],

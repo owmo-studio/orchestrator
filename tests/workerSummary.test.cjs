@@ -6,9 +6,9 @@ const {describeWorker, getWorkerTitle, parseCodeState} = require('../src/workers
 
 const describe = overrides =>
     describeWorker({
-        title: 'Production worker: HeavyGPU',
+        title: 'Production worker: Dedicated',
         environment: 'production',
-        profile: {capture: 0, captureHeavy: 1, script: 0},
+        profile: {execute: ['dedicated', 'general'], script: 2},
         server: 'my-server.local:7233',
         outputRoot: '/Volumes/Renders',
         code: {branch: 'main', isChanged: false},
@@ -16,17 +16,17 @@ const describe = overrides =>
     });
 
 test('a worker shows its environment, server, output folder and limits', () => {
-    assert.equal(getWorkerTitle('production', 'HeavyGPU'), 'Production worker: HeavyGPU');
+    assert.equal(getWorkerTitle('production', 'Dedicated'), 'Production worker: Dedicated');
     assert.equal(getWorkerTitle('test', 'default'), 'Test worker: default');
     assert.equal(
         describe(),
-        `Production worker: HeavyGPU
+        `Production worker: Dedicated
   Server   my-server.local:7233
   Output   /Volumes/Renders
-  Runs     1 heavy capture at a time
+  Runs     1 dedicated or general task and 2 scripts at a time
   Version  ${VERSION}`,
     );
-    assert.match(describe({profile: {capture: 1, captureHeavy: 0, script: 2}}), /Runs {5}1 capture and 2 scripts at a time/);
+    assert.match(describe({profile: {execute: ['general'], script: 0}}), /Runs {5}1 general task at a time/);
     assert.match(describe({server: undefined, outputRoot: undefined}), /Server {3}Not set\n {2}Output {3}Not set/);
 });
 

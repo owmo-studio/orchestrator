@@ -58,7 +58,7 @@ test('a stop command hands the work back, and another worker takes it straight a
     await until(() => f.read('started').length === 2);
     assert.ok(Date.now() - stoppedAt < 10_000);
     f.finish();
-    await until(async () => (await job.view()).active[0]?.kind === 'capture');
+    await until(async () => (await job.view()).active[0]?.kind === 'execute');
     await job.cancel();
     assert.equal(f.read('finished').length, 1);
     second.worker.kill('SIGTERM');
@@ -216,7 +216,7 @@ test('a worker says whether it is for production or a test, and hides what Tempo
 test('submit shows the whole job with its environment, and needs only a server', async t => {
     const f = workerLab(t, server);
     const file = path.join(f.root, 'blue.json');
-    fs.writeFileSync(file, JSON.stringify({format: 1, ...defineJob({name: 'blue', outputPath: path.join(f.root, 'blue')})}));
+    fs.writeFileSync(file, JSON.stringify({format: 2, ...defineJob({name: 'blue', outputPath: path.join(f.root, 'blue')})}));
     const submit = runCommand('src/clients/submit.cli.ts', '--file', file, '--yes');
     assert.equal(submit.status, 0, submit.stderr);
     const id = /Submitted "blue" to production - (\S+)/.exec(submit.stdout)?.[1];
