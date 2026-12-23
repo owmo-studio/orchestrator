@@ -10,17 +10,30 @@ export interface ProcessInfo {
     pid: number;
     parentPid: number;
     groupId: number;
+    // Tells a process apart from a later one that was given the same ID.
+    startedAt: string;
+    command: string;
 }
 
 export async function listProcesses(): Promise<Array<ProcessInfo>> {
-    const {stdout} = await execFileAsync('ps', ['-ax', '-o', 'pid=,ppid=,pgid='], {maxBuffer: 16 * 1024 * 1024});
-    return stdout
-        .trim()
-        .split('\n')
-        .map(line => {
-            const [pid, parentPid, groupId] = line.trim().split(/\s+/).map(Number);
-            return {pid, parentPid, groupId};
-        });
+    const {stdout} = await execFileAsync('ps', ['-axww', '-o', 'pid=,ppid=,pgid=,lstart=,command='], {
+        maxBuffer: 64 * 1024 * 1024,
+        env: {...process.env, LC_ALL: 'C', TZ: 'UTC'},
+    });
+    return stdout.split('\n').flatMap(line => {
+        const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/.exec(line);
+        if (!match) return [];
+        const [pid, parentPid, groupId] = match.slice(1, 4).map(Number);
+        return [{pid, parentPid, groupId, startedAt: match[4].replace(/\s+/g, ' '), command: match[5]}];
+    });
+}
+
+// Finds the groups with a program that has this text in its environment. macOS hides the environment of its own
+// programs, such as bash, so a group can be missing here but never wrongly included.
+export async function findGroupsByEnvironment(text: string): Promise<Array<number>> {
+    const {stdout} = await execFileAsync('ps', ['axeww', '-o', 'pgid=,command='], {maxBuffer: 256 * 1024 * 1024});
+    const matches = stdout.split('\n').filter(line => line.includes(text));
+    return [...new Set(matches.map(line => Number.parseInt(line, 10)))];
 }
 
 type GroupState = 'running' | 'exiting' | 'gone';
@@ -69,11 +82,15 @@ export type StopResult = 'already-stopped' | 'stopped' | 'force-stopped';
 async function stopGroup(groupId: number, graceMs: number): Promise<StopResult> {
     if (signalGroup(groupId, 'SIGTERM') === 'gone') return 'already-stopped';
     if (await waitForGroupExit(groupId, graceMs, 0)) return 'stopped';
+    await killGroup(groupId);
+    return 'force-stopped';
+}
+
+export async function killGroup(groupId: number): Promise<void> {
     // Repeated, because a process created while the group is being stopped can miss the first one.
     if (!(await waitForGroupExit(groupId, FORCE_STOP_DELAY_MS, 'SIGKILL'))) {
         throw new Error(`Process group ${groupId} is still running after a force-stop`);
     }
-    return 'force-stopped';
 }
 
 // Asks a process and everything it started to stop, then force-stops whatever is left.

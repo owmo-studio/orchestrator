@@ -3,29 +3,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
-const {setTimeout: delay} = require('node:timers/promises');
 const {CancelledFailure} = require('@temporalio/activity');
 const {MockActivityEnvironment} = require('@temporalio/testing');
-const {executeScript, stopRunningScripts} = require('../src/activities/executeScript');
-
-function isRunning(pid) {
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch {
-        return false;
-    }
-}
-
-async function until(condition, timeoutMs = 10000) {
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-        const value = condition();
-        if (value) return value;
-        assert.ok(Date.now() < deadline, `timed out waiting for ${condition}`);
-        await delay(20);
-    }
-}
+const {executeScript} = require('../src/activities/executeScript');
+const {WorkerRun} = require('../src/workers/workerRun');
+const {isRunning, until} = require('./helpers/until.cjs');
 
 function fixture(t, body) {
     const execPath = fs.mkdtempSync(path.join(os.tmpdir(), 'owmo-script-test-'));
@@ -125,13 +107,20 @@ test('a running script keeps sending heartbeats', async t => {
     assert.equal(heartbeats, 2);
 });
 
-test('stopping the worker stops its scripts', async t => {
-    const f = fixture(t, 'sleep 60 & echo $! > child; echo $$ > script; wait');
-    const rejection = assert.rejects(f.start(), /signal SIGTERM/);
-    const pids = await Promise.all(['script', 'child'].map(f.readPid));
-    await stopRunningScripts();
-    await rejection;
-    assert.deepEqual(pids.filter(isRunning), []);
+test('a finished script leaves no record behind', async t => {
+    await fixture(t, 'true').start();
+    assert.deepEqual(fs.readdirSync(path.join(WorkerRun.current.path, 'script')), []);
+});
+
+test('a script that cannot be recorded is stopped, and fails', async t => {
+    const f = fixture(t, 'echo $$ > script; sleep 60');
+    let pid;
+    t.mock.method(WorkerRun.current, 'trackScript', scriptPid => {
+        pid = scriptPid;
+        throw new Error('disk is full');
+    });
+    await assert.rejects(f.start(), /disk is full/);
+    assert.equal(isRunning(pid), false);
 });
 
 test('a script cancelled before it starts never runs', async t => {

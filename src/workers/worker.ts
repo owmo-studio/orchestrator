@@ -2,13 +2,15 @@ import {NativeConnection, Worker, WorkerOptions} from '@temporalio/worker';
 import * as dotenv from 'dotenv';
 import {parseArgs} from 'util';
 import {executeScript, getArrayOfHashes, makeFsDirectory, snapshotCanvasArchiveDownloads} from '../activities';
-import {stopRunningScripts} from '../activities/executeScript';
 import {delay} from '../common/helpers';
 import {createTerminalAutoClear, ignoreClosedTerminal, logProcessEvent} from '../common/logging';
 import {DEV_TEMPORAL_ADDRESS, JOB_TASK_QUEUES, MAX_CORE_ACTIVITIES, TASK_QUEUE_CORE} from '../constants';
 import type {JobType} from '../interfaces';
-import {BrowserManager, BrowserManagerInitParams} from '../managers/browser.manager';
+import {keepAwake} from './keepAwake';
 import {DEFAULT_PROFILE, loadProfile} from './profiles';
+import {listRunningTasks, setServerCheck, stopRunningTasks} from './runningTasks';
+import {handleStopSignals} from './shutdown';
+import {WorkerRun} from './workerRun';
 
 dotenv.config({quiet: true});
 
@@ -24,17 +26,21 @@ const HEARTBEAT_OPTIONS = {
     defaultHeartbeatThrottleInterval: '2s',
 } satisfies Partial<WorkerOptions>;
 
+// Longer than any task can take, so stopping a worker lets its current work finish.
+const SHUTDOWN_GRACE_TIME = '25 hours';
+// How long running work gets to stop if a worker fails.
+const FAILURE_STOP_TIMEOUT_MS = 20 * 1000;
+const SERVER_CHECK_TIMEOUT_MS = 5000;
+
 async function run() {
     ignoreClosedTerminal();
     const {values: args} = parseArgs({
         options: {
             profile: {type: 'string', default: DEFAULT_PROFILE},
-            relaunch: {type: 'string'},
         },
     });
     const profile = loadProfile(args.profile);
     const jobTypes = (Object.keys(JOB_ACTIVITIES) as Array<JobType>).filter(jobType => profile[jobType] > 0);
-    const usesBrowser = profile.capture + profile.captureHeavy > 0;
 
     logProcessEvent({event: 'worker.started', data: {args, profile}});
     console.log(`Worker profile "${args.profile}": ${jobTypes.map(jobType => `${jobType} ${profile[jobType]}`).join(', ')}`);
@@ -44,6 +50,8 @@ async function run() {
         address: process.env.NODE_ENV === 'production' ? process.env.TEMPORAL_ADDRESS : DEV_TEMPORAL_ADDRESS,
     });
 
+    setServerCheck(() => connection.withDeadline(Date.now() + SERVER_CHECK_TIMEOUT_MS, () => connection.workflowService.getSystemInfo({})));
+
     const workers = [
         // Every worker moves jobs along and sets them up, so these never wait behind a capture or script.
         await Worker.create({
@@ -52,6 +60,7 @@ async function run() {
             workflowsPath: require.resolve('../workflows'),
             activities: {getArrayOfHashes, makeFsDirectory},
             maxConcurrentActivityTaskExecutions: MAX_CORE_ACTIVITIES,
+            shutdownGraceTime: SHUTDOWN_GRACE_TIME,
         }),
     ];
     for (const jobType of jobTypes) {
@@ -62,35 +71,35 @@ async function run() {
                 connection,
                 taskQueue: JOB_TASK_QUEUES[jobType],
                 maxConcurrentActivityTaskExecutions: profile[jobType],
+                shutdownGraceTime: SHUTDOWN_GRACE_TIME,
             }),
         );
     }
 
-    if (usesBrowser) {
-        const params: BrowserManagerInitParams = {};
-        if (args.relaunch !== undefined) {
-            if (/^[1-9]\d*$/.test(args.relaunch)) params.relaunchThreshold = Number(args.relaunch);
-            else console.warn(`relaunch args "${args.relaunch}" is not a valid integer`);
-        }
-        await BrowserManager.init(params);
+    const run = await WorkerRun.start();
+    keepAwake();
+
+    const stopTakingWork = () => {
+        stopAutoClear?.();
+        for (const worker of workers) if (worker.getState() === 'RUNNING') worker.shutdown();
+    };
+    handleStopSignals({stopTakingWork});
+
+    try {
+        await Promise.all(workers.map(worker => worker.run()));
+    } catch (err) {
+        // Leave no Chrome or script behind when one of the workers fails.
+        stopTakingWork();
+        stopRunningTasks();
+        const deadline = Date.now() + FAILURE_STOP_TIMEOUT_MS;
+        while (listRunningTasks().length > 0 && Date.now() < deadline) await delay(100);
+        if (listRunningTasks().length === 0) run.remove();
+        throw err;
     }
 
-    let shuttingDown = false;
-    const shutdown = async (signal: NodeJS.Signals) => {
-        if (shuttingDown) return;
-        shuttingDown = true;
-        console.log(`Received ${signal}. Initiating graceful shutdown...`);
-        logProcessEvent({event: 'worker.shutdown_requested', data: {signal}});
-        stopAutoClear?.();
-        await Promise.all([stopRunningScripts(), usesBrowser && BrowserManager.shutdown()]);
-        await delay(1000);
-        process.exit(0);
-    };
-    process.on('SIGINT', shutdown);
-    process.on('SIGTERM', shutdown);
-    process.on('SIGHUP', shutdown);
-
-    await Promise.all(workers.map(worker => worker.run()));
+    run.remove();
+    await connection.close();
+    logProcessEvent({event: 'worker.stopped'});
 }
 
 run().catch(err => {

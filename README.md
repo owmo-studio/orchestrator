@@ -31,7 +31,20 @@ Profiles are in [`worker.profiles.json`](worker.profiles.json). Each one sets ho
 - `npm run submit` asks where captures should run. Heavy captures wait until a worker that allows `captureHeavy` is running.
 - Jobs with pre/post scripts need a worker that allows `script`.
 - A worker runs one capture at a time, counting `capture` and `captureHeavy` together. Start another worker to run more.
+- Each capture gets its own Chrome, which closes when the frame ends.
+- A Mac stays awake while a worker is running.
 - `npm run temporal` keeps jobs in memory. To keep waiting jobs after it restarts, pass a database file: `npm run temporal -- --db-filename <path>`.
+
+### Stopping a worker
+
+| Action                        | Result                                                      |
+| ----------------------------- | ----------------------------------------------------------- |
+| Ctrl+C once                   | Finishes the current work, takes nothing new, then stops    |
+| Ctrl+C twice                  | Stops now and hands the work back for another worker        |
+| Closing the terminal, or kill | Same as Ctrl+C twice                                        |
+| A crash, or `kill -9`         | The next worker to start on that machine clears up after it |
+
+After a crash, or after losing contact with the server, a task waits up to 5 minutes before another worker takes it.
 
 ## Checks
 

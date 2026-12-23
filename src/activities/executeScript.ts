@@ -5,6 +5,8 @@ import {assertDirectoryWritable, delay} from '../common/helpers';
 import {logActivity} from '../common/logging';
 import {stopProcessTree} from '../common/processGroup';
 import {ScriptExec} from '../interfaces';
+import {runTask} from '../workers/runningTasks';
+import {WorkerRun} from '../workers/workerRun';
 import {spawn} from 'child_process';
 
 const HEARTBEAT_INTERVAL_MS = 2000;
@@ -13,16 +15,12 @@ const MAX_ERROR_OUTPUT_LENGTH = 10_000;
 // How long to wait for the last output of a script that failed.
 const LAST_OUTPUT_TIMEOUT_MS = 1000;
 
-const runningScripts = new Set<number>();
-
-// Scripts lead their own process group, so they don't end with the worker unless it stops them.
-export async function stopRunningScripts(): Promise<void> {
-    await Promise.allSettled([...runningScripts].map(pid => stopProcessTree(pid)));
+export async function executeScript(params: ScriptExec): Promise<void> {
+    return runTask(`script ${path.basename(params.script.path)}`, signal => run(params, signal));
 }
 
-export async function executeScript(params: ScriptExec): Promise<void> {
+async function run(params: ScriptExec, signal: AbortSignal): Promise<void> {
     const context = activity.Context.current();
-    const signal = context.cancellationSignal;
     const log = (type: 'info' | 'warn' | 'error', status: string, message?: string, data?: object) =>
         logActivity({context, type, label: 'executeScript', status, message, data});
 
@@ -56,8 +54,8 @@ export async function executeScript(params: ScriptExec): Promise<void> {
     const script = spawn('bash', [params.script.path, params.execPath, ...(params.args ?? [])], {
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,
+        env: {...process.env, ...WorkerRun.current.scriptEnvironment},
     });
-    const heartbeat = setInterval(() => context.heartbeat(), HEARTBEAT_INTERVAL_MS);
 
     let errorOutput = '';
     script.stdout.setEncoding('utf8').on('data', (data: string) => log('info', 'CONSOLE', data));
@@ -67,7 +65,6 @@ export async function executeScript(params: ScriptExec): Promise<void> {
     });
 
     const {pid} = script;
-    if (pid) runningScripts.add(pid);
 
     // Another run could start as soon as this one ends, so wait until nothing is left.
     async function stopScript() {
@@ -81,7 +78,17 @@ export async function executeScript(params: ScriptExec): Promise<void> {
     }
 
     let onAbort!: () => void;
+    let untrack = () => {};
+    let heartbeat: NodeJS.Timeout | undefined;
     try {
+        try {
+            if (pid) untrack = WorkerRun.current.trackScript(pid);
+        } catch (err) {
+            // An unrecorded script would be left running after a crash.
+            await stopScript();
+            throw err;
+        }
+        heartbeat = setInterval(() => context.heartbeat(), HEARTBEAT_INTERVAL_MS);
         await new Promise<void>((resolve, reject) => {
             onAbort = () => reject(signal.reason);
             signal.addEventListener('abort', onAbort, {once: true});
@@ -100,12 +107,12 @@ export async function executeScript(params: ScriptExec): Promise<void> {
         });
     } catch (err) {
         if (signal.aborted) {
-            log('warn', 'TERMINATION_DETECTED', 'Temporal cancelled the script. Stopping it and everything it started.');
+            log('warn', 'TERMINATION_DETECTED', `${String(signal.reason)}. Stopping the script and everything it started.`);
             await stopScript();
         }
         throw err;
     } finally {
-        if (pid) runningScripts.delete(pid);
+        untrack();
         clearInterval(heartbeat);
         signal.removeEventListener('abort', onAbort);
     }

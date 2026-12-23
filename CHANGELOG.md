@@ -2,8 +2,22 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- Removed the worker's `--relaunch` option. Each capture now has its own Chrome, so there is nothing to relaunch.
+
+### Features
+
+- Each capture starts its own Chrome and closes it afterwards. This replaces the shared Chrome with its memory limits and restarts, and adds about half a second per frame.
+- Ctrl+C once lets a worker finish its current work before it stops. Twice stops it now and hands the work straight back.
+- A worker clears up Chrome processes, scripts and capture folders left by a worker that crashed on the same machine.
+- Captures and scripts can lose contact with the server for 5 minutes before they start again, instead of 30 or 60 seconds.
+- A Mac no longer goes to sleep by itself while a worker is running.
+
 ### Fixes
 
+- Trouble closing Chrome no longer discards a finished frame.
+- Work that finishes while the server can't be reached keeps its result until the server answers, instead of running again.
 - A capture checks that its PNG is complete and matches the canvas before publishing. A canvas too large for Chrome used to publish an empty PNG as a success.
 - `npm run submit` prints every error and exits as failed, including when it can't reach the server.
 - Reversed frame ranges are rejected at the prompt, and the suggested padding fits the highest frame number.

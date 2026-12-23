@@ -24,7 +24,6 @@ jobs:
                   node-version: 26
                   cache: npm
             - run: npm ci
-              env:
-                  # No test starts a real Chrome yet.
-                  PUPPETEER_SKIP_DOWNLOAD: 'true'
+            # npm doesn't run Puppeteer's own install script.
+            - run: npx puppeteer browsers install chrome
             - run: npm run check
