@@ -470,6 +470,7 @@ export class JobPlan {
             startedAt: toDate(startedAt),
             finishedAt: toDate(finishedAt ?? (state === 'suspended' ? chain?.failure?.failedAt : undefined)),
             outputPath: step.kind === 'capture' ? `${this.#sequencePath(sequence!)}/${this.#fileName(sequence!, frame!)}` : null,
+            waitingFor: null,
         };
     }
 

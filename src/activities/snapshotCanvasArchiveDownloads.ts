@@ -3,13 +3,16 @@ import type {Protocol} from 'puppeteer';
 import fs from 'fs';
 import path from 'path';
 import {MAX_RENDER_DURATION_MS} from '../constants';
+import {callDrive} from '../common/drives';
 import {assertDirectoryWritable, composeEngineConfigURL, createZipArchive} from '../common/helpers';
 import {logActivity} from '../common/logging';
 import {assertCompletePng} from '../common/png';
 import {Chrome} from '../capture/chrome';
+import {publishFile} from '../capture/publish';
 import {RenderFrame} from '../interfaces';
 import type {TaskResult} from '../jobs/types';
-import {runTask} from '../workers/runningTasks';
+import {DriveWatch} from '../workers/driveWatch';
+import {confirmWanted, runTask, type RunningTask} from '../workers/runningTasks';
 import {WorkerRun} from '../workers/workerRun';
 
 interface Output {
@@ -17,6 +20,10 @@ interface Output {
     screenshot: string;
     archive: string;
 }
+
+type Log = (type: 'info' | 'warn' | 'error', status: string, message?: string, data?: object) => void;
+
+const HEARTBEAT_INTERVAL_MS = 5000;
 
 type TerminalStatus = {type: 'status'; data: 'done' | 'cancelled'} | {type: 'status'; data: 'error'; message: string};
 
@@ -63,15 +70,61 @@ function pad(num: number) {
 
 export async function snapshotCanvasArchiveDownloads(params: RenderFrame): Promise<Output & TaskResult> {
     const frame = params.frame.isPadded ? ` frame ${params.frame.index}` : '';
-    return runTask(`capture ${params.seed}${frame}`, signal => capture(params, signal));
+    return runTask(`capture ${params.seed}${frame}`, (signal, task) => capture(params, signal, task));
 }
 
-async function capture(params: RenderFrame, signal: AbortSignal): Promise<Output> {
+async function capture(params: RenderFrame, signal: AbortSignal, task: RunningTask): Promise<Output> {
     const context = activity.Context.current();
-    const log = (type: 'info' | 'warn' | 'error', status: string, message?: string, data?: object) =>
-        logActivity({context, type, label: 'snapshotCanvasArchiveDownloads', status, message, data});
+    const log: Log = (type, status, message, data) => logActivity({context, type, label: 'snapshotCanvasArchiveDownloads', status, message, data});
     log('info', 'INVOKED', undefined, params);
 
+    const sendHeartbeat = () => context.heartbeat({waitingFor: task.waitingFor});
+    const heartbeat = setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS);
+    const onWaiting = (missing: string | null) => {
+        task.waitingFor = missing;
+        sendHeartbeat();
+        if (missing) log('warn', 'WAITING', `The render is complete. Keeping it on this machine until ${missing} is back.`);
+        else log('info', 'RESUMED', 'The output folder is back.');
+    };
+    let directory: string | undefined;
+    try {
+        await DriveWatch.current.guard(params.outputRootPath, signal, () => callDrive(() => assertDirectoryWritable(params.outputRootPath)));
+        directory = WorkerRun.current.makeCaptureDirectory();
+        const {timeToRender, png, zip} = await render(params, directory, signal, log);
+
+        // Chrome has closed by now, and the time spent here doesn't count towards the render limit.
+        const frameSuffix = params.frame.isPadded ? `.${String(params.frame.index).padStart(params.frame.padding, '0')}` : '';
+        const basename = path.join(params.outputRootPath, params.seed + frameSuffix);
+        const archive = zip ? basename + '.zip' : '';
+        const options = {signal, onWaiting, confirm: () => confirmWanted(task, signal)};
+        if (zip) await publishFile(zip, archive, options);
+        const screenshot = basename + '.png';
+        await publishFile(png, screenshot, options);
+
+        const result = {timeToRender, screenshot, archive};
+        log('info', 'COMPLETED', undefined, result);
+        return result;
+    } catch (err) {
+        const error = signal.aborted ? signal.reason : err;
+        const isStopped = signal.aborted || error instanceof activity.CancelledFailure;
+        const status = isStopped ? 'TERMINATED' : error instanceof RendererCancelled ? 'RENDERER_CANCELLED' : 'ERROR';
+        log(isStopped ? 'warn' : 'error', status, String(error), error instanceof Error ? {stack: error.stack} : undefined);
+        throw error;
+    } finally {
+        clearInterval(heartbeat);
+        if (directory) fs.rmSync(directory, {recursive: true, force: true});
+    }
+}
+
+interface Rendered {
+    timeToRender: string;
+    png: string;
+    // Only when the artwork downloaded files.
+    zip?: string;
+}
+
+// Renders in a new Chrome and leaves the finished files in the folder.
+async function render(params: RenderFrame, directory: string, signal: AbortSignal, log: Log): Promise<Rendered> {
     const url = composeEngineConfigURL(params.url, {
         seed: params.seed,
         renderMethod: 'offline',
@@ -83,8 +136,6 @@ async function capture(params: RenderFrame, signal: AbortSignal): Promise<Output
         devicePixelRatio: params.devicePixelRatio,
         keepCanvasOnDestroy: true,
     });
-    const frameSuffix = params.frame.isPadded ? `.${String(params.frame.index).padStart(params.frame.padding, '0')}` : '';
-    const basename = path.join(params.outputRootPath, params.seed + frameSuffix);
     const started = Date.now();
     const duration = Math.max(1000, Math.min(params.timeout, MAX_RENDER_DURATION_MS[params.captureType]));
     let stage = 'launch Chrome';
@@ -113,13 +164,6 @@ async function capture(params: RenderFrame, signal: AbortSignal): Promise<Output
     const onAbort = () => interrupt(signal.reason);
     signal.addEventListener('abort', onAbort, {once: true});
     const deadline = setTimeout(() => interrupt(timeoutError()), duration);
-    const heartbeat = setInterval(() => {
-        try {
-            context.heartbeat();
-        } catch (err) {
-            interrupt(err instanceof Error ? err : new Error(String(err)));
-        }
-    }, 5000);
 
     let announcementTimer: NodeJS.Timeout | undefined;
     function allowDownloadAnnouncements(ms: number) {
@@ -133,7 +177,6 @@ async function capture(params: RenderFrame, signal: AbortSignal): Promise<Output
     }
 
     let chrome: Chrome | undefined;
-    let staging: string | undefined;
     const downloads = new Map<string, {filename: string; completed: Promise<void>; complete: () => void}>();
     function onDownload({guid, suggestedFilename}: Protocol.Browser.DownloadWillBeginEvent) {
         let complete!: () => void;
@@ -156,9 +199,6 @@ async function capture(params: RenderFrame, signal: AbortSignal): Promise<Output
 
     try {
         checkActive();
-        assertDirectoryWritable(params.outputRootPath);
-        staging = WorkerRun.current.makeStagingDirectory(params.outputRootPath);
-        const directory = staging;
         const downloadPath = path.join(directory, 'downloads');
         fs.mkdirSync(downloadPath);
 
@@ -204,14 +244,15 @@ async function capture(params: RenderFrame, signal: AbortSignal): Promise<Output
         }
         client.off('Browser.downloadWillBegin', onDownload);
 
-        if (downloads.size) {
+        const zip = downloads.size ? path.join(directory, 'archive.zip') : undefined;
+        if (zip) {
             const files = new Set<string>();
             for (const [guid, download] of downloads) {
                 const file = path.join(downloadPath, download.filename);
                 fs.renameSync(path.join(downloadPath, guid), file);
                 files.add(file);
             }
-            await wait('createZipArchive', () => createZipArchive([...files], path.join(directory, 'archive.zip')));
+            await wait('createZipArchive', () => createZipArchive([...files], zip));
         }
         const canvas = await wait('capture canvas', () =>
             page.evaluate(() => {
@@ -221,42 +262,25 @@ async function capture(params: RenderFrame, signal: AbortSignal): Promise<Output
                 return {width: canvas.width, height: canvas.height, data: canvas.toDataURL('image/png').split(',')[1]};
             }),
         );
-        const png = Buffer.from(canvas.data, 'base64');
-        assertCompletePng(png, canvas.width, canvas.height);
-        fs.writeFileSync(path.join(directory, 'capture.png'), png);
-
-        // Publish before closing Chrome, so trouble closing it can't discard the finished frame.
+        const image = Buffer.from(canvas.data, 'base64');
+        assertCompletePng(image, canvas.width, canvas.height);
+        const png = path.join(directory, 'capture.png');
+        fs.writeFileSync(png, image);
         checkActive();
-        const archive = downloads.size ? basename + '.zip' : '';
-        if (archive) fs.renameSync(path.join(directory, 'archive.zip'), archive);
-        const screenshot = basename + '.png';
-        fs.renameSync(path.join(directory, 'capture.png'), screenshot);
 
         const seconds = Math.floor((Date.now() - started) / 1000);
-        const timeToRender = `${pad(Math.floor(seconds / 3600))}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
-        const result = {timeToRender, screenshot, archive};
-        log('info', 'COMPLETED', undefined, result);
-        return result;
+        return {timeToRender: `${pad(Math.floor(seconds / 3600))}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`, png, zip};
     } catch (err) {
-        const error = signal.aborted ? signal.reason : (failure ?? err);
-        const status = signal.aborted ? 'TERMINATED' : error instanceof RendererCancelled ? 'RENDERER_CANCELLED' : 'ERROR';
-        log(signal.aborted ? 'warn' : 'error', status, String(error), error instanceof Error ? {stack: error.stack} : undefined);
-        throw error;
+        throw failure ?? err;
     } finally {
         clearTimeout(deadline);
         clearTimeout(announcementTimer);
         signal.removeEventListener('abort', onAbort);
-        const cleanup = async (label: string, operation: () => unknown) => {
-            try {
-                await operation();
-            } catch (err) {
-                log('warn', 'CLEANUP_FAILED', `${label}: ${String(err)}`);
-            }
-        };
-        await cleanup('close Chrome', async () => {
+        try {
             if ((await chrome?.close()) === 'force-stopped') log('warn', 'CHROME_FORCE_STOPPED', 'Chrome did not close within 5 seconds.');
-        });
-        await cleanup('remove capture folder', () => staging && WorkerRun.current.removeStagingDirectory(staging));
-        clearInterval(heartbeat);
+        } catch (err) {
+            // The frame is what counts, so trouble closing Chrome doesn't fail it.
+            log('warn', 'CLEANUP_FAILED', `close Chrome: ${String(err)}`);
+        }
     }
 }

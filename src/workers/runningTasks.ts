@@ -1,17 +1,36 @@
-import {ApplicationFailure, Context} from '@temporalio/activity';
-import {delay} from '../common/helpers';
+import {ApplicationFailure, CancelledFailure, Context, type Info} from '@temporalio/activity';
+import {pause} from '../common/helpers';
 import {getMachineName} from '../common/machine';
 import {WORKER_STOPPED} from '../constants';
 import type {TaskResult} from '../jobs/types';
 
 const SERVER_CHECK_INTERVAL_MS = 5000;
 
-const running = new Set<{label: string}>();
-let checkServer: () => Promise<unknown> = async () => {};
+export interface RunningTask {
+    // Ends with "/", then the task's ID.
+    workflowId: string;
+    label: string;
+    // What it can't go on without, such as a drive.
+    waitingFor: string | null;
+}
+
+// Both must fail quickly when the server can't be reached.
+export interface Server {
+    ping: () => Promise<unknown>;
+    // Whether the server still wants this task's work.
+    isWanted: (info: Info) => Promise<boolean>;
+}
+
+const running = new Set<RunningTask>();
+let server: Server = {ping: async () => {}, isWanted: async () => true};
 const stopNow = new AbortController();
 
-export function listRunningTasks(): Array<string> {
-    return [...running].map(({label}) => label);
+export function listRunningTasks(): Array<Readonly<RunningTask>> {
+    return [...running];
+}
+
+export function describeRunningTasks(): Array<string> {
+    return [...running].map(({label, waitingFor}) => (waitingFor ? `${label} (waiting for ${waitingFor})` : label));
 }
 
 // Ends every running task and hands it straight back to the queue.
@@ -24,40 +43,53 @@ export function stopRunningTasks(): void {
     );
 }
 
-// Sets how to find out whether the server can be reached. It must fail quickly when it can't.
-export function setServerCheck(check: () => Promise<unknown>): void {
-    checkServer = check;
+export function setServer(newServer: Server): void {
+    server = newServer;
 }
 
 // Temporal drops a result it can't deliver, and the finished work would then run again.
-async function waitForServer(task: {label: string}, signal: AbortSignal): Promise<void> {
-    const {label} = task;
+async function waitForServer(task: RunningTask, signal: AbortSignal): Promise<void> {
+    await askServer(task, signal, server.ping);
+}
+
+// A cancel can't reach a machine that is offline, so this asks the server before a finished file takes its place.
+export async function confirmWanted(task: RunningTask, signal: AbortSignal): Promise<void> {
+    const {info} = Context.current();
+    const isWanted = await askServer(task, signal, () => server.isWanted(info));
+    signal.throwIfAborted();
+    if (!isWanted) throw new CancelledFailure('The job ended before this was finished');
+}
+
+// Asks until the server answers. Undefined if the task was stopped first.
+async function askServer<T>(task: RunningTask, signal: AbortSignal, question: () => Promise<T>): Promise<T | undefined> {
     while (!signal.aborted) {
         try {
-            await checkServer();
-            task.label = label;
-            return;
+            const answer = await question();
+            task.waitingFor = null;
+            return answer;
         } catch {
-            if (task.label === label) console.warn(`Can't reach the Temporal server. Keeping the result of ${label} until it answers.`);
-            task.label = `${label} (waiting for the server)`;
+            if (!task.waitingFor) console.warn(`Can't reach the Temporal server. Keeping the result of ${task.label} until it answers.`);
+            task.waitingFor = 'the server';
             Context.current().heartbeat();
-            await Promise.race([delay(SERVER_CHECK_INTERVAL_MS), new Promise(resolve => signal.addEventListener('abort', resolve, {once: true}))]);
+            await pause(SERVER_CHECK_INTERVAL_MS, signal);
         }
     }
 }
 
 // Runs an activity's work with a signal that covers both Temporal cancelling it and this worker being stopped.
 // The result also says where and when it ran.
-export async function runTask<T extends object | void>(label: string, work: (signal: AbortSignal) => Promise<T>): Promise<T & TaskResult> {
-    const signal = AbortSignal.any([Context.current().cancellationSignal, stopNow.signal]);
+export async function runTask<T extends object | void>(label: string, work: (signal: AbortSignal, task: RunningTask) => Promise<T>): Promise<T & TaskResult> {
+    const context = Context.current();
+    const signal = AbortSignal.any([context.cancellationSignal, stopNow.signal]);
     signal.throwIfAborted();
-    const task = {label};
+    const task: RunningTask = {workflowId: context.info.workflowExecution?.workflowId ?? '', label, waitingFor: null};
     running.add(task);
     const startedAt = Date.now();
     try {
-        const result = await work(signal);
+        const result = await work(signal, task);
         return {...result, machine: getMachineName(), startedAt, finishedAt: Date.now()};
     } finally {
+        task.waitingFor = null;
         await waitForServer(task, signal);
         running.delete(task);
     }

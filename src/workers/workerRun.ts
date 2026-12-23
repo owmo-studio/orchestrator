@@ -1,12 +1,16 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import {callDrive, getDrive, isMounted} from '../common/drives';
 import {logProcessEvent} from '../common/logging';
 import {findGroupsByEnvironment, killGroup, listProcesses, ProcessInfo, stopProcessTree} from '../common/processGroup';
 
 const RUNS_PATH = path.join(os.tmpdir(), 'owmo-orchestrator');
 const WORKER_FILE = 'worker.json';
-const STAGING_PREFIX = '.capture-';
+const PARTIAL_PREFIX = '.capture-';
+// macOS deletes temporary files that nobody has touched for three days.
+const TOUCH_INTERVAL_MS = 60 * 60 * 1000;
+const REMOVE_TIMEOUT_MS = 10 * 1000;
 const SCRIPT_MARKER = 'OWMO_ORCHESTRATOR_RUN';
 
 interface WorkerRecord {
@@ -14,8 +18,8 @@ interface WorkerRecord {
     startedAt: string;
 }
 
-// A worker's own folder. It holds its Chrome profiles, and records the scripts and capture folders in
-// use, so that the next worker to start on this machine can clear up after a crash.
+// A worker's own folder on the local disk. It holds Chrome profiles and unfinished captures, and records the
+// scripts and partial copies in use, so that the next worker to start on this machine can clear up after a crash.
 export class WorkerRun {
     static #current: WorkerRun | undefined;
 
@@ -41,26 +45,43 @@ export class WorkerRun {
         const record: WorkerRecord = {pid: self.pid, startedAt: self.startedAt};
         const runPath = fs.mkdtempSync(path.join(runsPath, `worker-${process.pid}-`));
         fs.writeFileSync(path.join(runPath, WORKER_FILE), JSON.stringify(record));
-        return (this.#current = new WorkerRun(runPath));
+        const run = new WorkerRun(runPath);
+        setInterval(() => run.touch(), TOUCH_INTERVAL_MS).unref();
+        return (this.#current = run);
     }
 
     makeChromeProfile(): string {
         return fs.mkdtempSync(path.join(this.path, 'chrome-'));
     }
 
-    makeStagingDirectory(outputPath: string): string {
-        // Recorded before it exists, so a crash between the two can't leave an unknown folder behind.
-        const stagingPath = path.join(outputPath, `${STAGING_PREFIX}${path.basename(this.path)}-${process.hrtime.bigint()}`);
-        fs.writeFileSync(this.#recordPath('staging', path.basename(stagingPath)), stagingPath);
-        fs.mkdirSync(stagingPath);
-        return stagingPath;
+    makeCaptureDirectory(): string {
+        return fs.mkdtempSync(path.join(this.path, 'capture-'));
     }
 
-    // Keeps the record if the drive has gone, so a later start can remove the folder.
-    removeStagingDirectory(stagingPath: string): void {
-        if (!fs.existsSync(path.dirname(stagingPath))) return;
-        fs.rmSync(stagingPath, {recursive: true, force: true});
-        fs.rmSync(this.#recordPath('staging', path.basename(stagingPath)), {force: true});
+    // Returns the name to copy a file under until it's complete.
+    trackPartialFile(folder: string): string {
+        const partialPath = path.join(folder, `${PARTIAL_PREFIX}${path.basename(this.path)}-${process.hrtime.bigint()}`);
+        // Recorded before it exists, so a crash between the two can't leave an unknown file behind.
+        fs.writeFileSync(this.#recordPath('partial', path.basename(partialPath)), partialPath);
+        return partialPath;
+    }
+
+    // Keeps the record if the drive has gone, so a later start can remove the file.
+    async removePartialFile(partialPath: string): Promise<void> {
+        if (await removeFromDrive(partialPath)) fs.rmSync(this.#recordPath('partial', path.basename(partialPath)), {force: true});
+    }
+
+    touch(): void {
+        const now = new Date();
+        for (const entry of fs.readdirSync(this.path, {recursive: true, withFileTypes: true})) {
+            // Chrome looks after its own files.
+            if (entry.parentPath.includes('/chrome-')) continue;
+            try {
+                fs.utimesSync(path.join(entry.parentPath, entry.name), now, now);
+            } catch {
+                // It was removed in the meantime.
+            }
+        }
     }
 
     // Give this to every script, so what it leaves running can be recognised after a crash.
@@ -76,11 +97,10 @@ export class WorkerRun {
     }
 
     remove(): void {
-        if (readRecords(this.path, 'staging').length > 0) return;
-        fs.rmSync(this.path, {recursive: true, force: true});
+        removeRunFolder(this.path, {keepRecords: readRecords(this.path, 'partial').length > 0});
     }
 
-    #recordPath(kind: 'staging' | 'script', name: string): string {
+    #recordPath(kind: 'partial' | 'script', name: string): string {
         const directory = path.join(this.path, kind);
         fs.mkdirSync(directory, {recursive: true});
         return path.join(directory, name);
@@ -113,7 +133,7 @@ function readWorkerRecord(runPath: string): WorkerRecord | undefined {
     }
 }
 
-function readRecords(runPath: string, kind: 'staging' | 'script'): Array<{name: string; recordPath: string}> {
+function readRecords(runPath: string, kind: 'partial' | 'script'): Array<{name: string; recordPath: string}> {
     const directory = path.join(runPath, kind);
     if (!fs.existsSync(directory)) return [];
     return fs.readdirSync(directory).map(name => ({name, recordPath: path.join(directory, name)}));
@@ -139,22 +159,42 @@ async function removeCrashedRun(runPath: string, processes: Array<ProcessInfo>) 
     }
 
     let missingDrive = false;
-    const stagingPaths: Array<string> = [];
-    for (const {recordPath} of readRecords(runPath, 'staging')) {
-        const stagingPath = fs.readFileSync(recordPath, 'utf-8');
-        if (!path.basename(stagingPath).startsWith(STAGING_PREFIX)) continue;
-        if (!fs.existsSync(path.dirname(stagingPath))) {
+    const partialFiles: Array<string> = [];
+    for (const {recordPath} of readRecords(runPath, 'partial')) {
+        const partialPath = fs.readFileSync(recordPath, 'utf-8');
+        if (!path.basename(partialPath).startsWith(PARTIAL_PREFIX)) continue;
+        if (!(await removeFromDrive(partialPath))) {
             missingDrive = true;
             continue;
         }
-        fs.rmSync(stagingPath, {recursive: true, force: true});
         fs.rmSync(recordPath, {force: true});
-        stagingPaths.push(stagingPath);
+        partialFiles.push(partialPath);
     }
 
-    // Keep the record of a folder on a missing drive, so a later start can remove it.
-    if (!missingDrive) fs.rmSync(runPath, {recursive: true, force: true});
-    return {chromeGroups, scripts, stagingPaths, missingDrive};
+    removeRunFolder(runPath, {keepRecords: missingDrive});
+    return {chromeGroups, scripts, partialFiles, missingDrive};
+}
+
+// Partial copies on a missing drive keep their records, so a later start can remove them.
+function removeRunFolder(runPath: string, {keepRecords}: {keepRecords: boolean}): void {
+    if (!keepRecords) return fs.rmSync(runPath, {recursive: true, force: true});
+    for (const name of fs.readdirSync(runPath)) {
+        if (name !== WORKER_FILE && name !== 'partial') fs.rmSync(path.join(runPath, name), {recursive: true, force: true});
+    }
+}
+
+// Returns false if the drive is missing or doesn't answer. A file whose folder was deleted is gone too.
+async function removeFromDrive(target: string): Promise<boolean> {
+    const drive = getDrive(target);
+    const isAvailable = async () => !drive || (await isMounted(drive));
+    try {
+        if (!(await isAvailable())) return false;
+        await callDrive(() => fs.promises.rm(target, {force: true}), REMOVE_TIMEOUT_MS);
+        // If the drive went away just before, the file only seemed to be gone.
+        return await isAvailable();
+    } catch {
+        return false;
+    }
 }
 
 export function findChromeGroups(processes: Array<ProcessInfo>, profilePath: string): Array<number> {

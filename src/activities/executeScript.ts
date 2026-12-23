@@ -1,11 +1,13 @@
-import fs from 'fs';
+import {promises as fs} from 'fs';
 import * as path from 'path';
 import * as activity from '@temporalio/activity';
+import {callDrive} from '../common/drives';
 import {assertDirectoryWritable, delay} from '../common/helpers';
 import {logActivity} from '../common/logging';
 import {stopProcessTree} from '../common/processGroup';
 import {ScriptExec} from '../interfaces';
 import type {TaskResult} from '../jobs/types';
+import {DriveWatch} from '../workers/driveWatch';
 import {runTask} from '../workers/runningTasks';
 import {WorkerRun} from '../workers/workerRun';
 import {spawn} from 'child_process';
@@ -17,7 +19,7 @@ const MAX_ERROR_OUTPUT_LENGTH = 10_000;
 const LAST_OUTPUT_TIMEOUT_MS = 1000;
 
 export async function executeScript(params: ScriptExec): Promise<TaskResult> {
-    return runTask(`script ${path.basename(params.script.path)}`, signal => run(params, signal));
+    return runTask(`script ${path.basename(params.script.path)}`, signal => DriveWatch.current.guard(params.execPath, signal, () => run(params, signal)));
 }
 
 async function run(params: ScriptExec, signal: AbortSignal): Promise<void> {
@@ -27,27 +29,7 @@ async function run(params: ScriptExec, signal: AbortSignal): Promise<void> {
 
     log('info', 'INVOKED', params.label, params);
 
-    // Validate Script
-    if (!fs.existsSync(params.script.path)) {
-        throw new Error(`Script path does not exist: ${params.script.path}`);
-    } else if (!fs.statSync(params.script.path).isFile()) {
-        throw new Error(`Script path is not a file: ${params.script.path}`);
-    } else if (!path.isAbsolute(params.script.path)) {
-        throw new Error(`Script path is not absolute: ${params.script.path}`);
-    } else if (path.extname(params.script.path) !== '.sh') {
-        throw new Error(`Script path extension is not ".sh": ${params.script.path}`);
-    }
-
-    // Validate Execution Path
-    if (!fs.existsSync(params.execPath)) {
-        throw new Error(`ExecPath does not exist: ${params.execPath}`);
-    } else if (!fs.statSync(params.execPath).isDirectory()) {
-        throw new Error(`ExecPath is not a directory: ${params.execPath}`);
-    } else if (!path.isAbsolute(params.execPath)) {
-        throw new Error(`ExecPath is not absolute: ${params.execPath}`);
-    }
-
-    assertDirectoryWritable(params.execPath);
+    await callDrive(() => validate(params));
     signal.throwIfAborted();
 
     // The script leads its own process group, so it can be stopped along with everything it starts.
@@ -119,4 +101,20 @@ async function run(params: ScriptExec, signal: AbortSignal): Promise<void> {
     }
 
     log('info', 'COMPLETED');
+}
+
+async function validate({script, execPath}: ScriptExec): Promise<void> {
+    const stat = (target: string) => fs.stat(target).catch(() => undefined);
+
+    const file = await stat(script.path);
+    if (!file) throw new Error(`Script path does not exist: ${script.path}`);
+    if (!file.isFile()) throw new Error(`Script path is not a file: ${script.path}`);
+    if (!path.isAbsolute(script.path)) throw new Error(`Script path is not absolute: ${script.path}`);
+    if (path.extname(script.path) !== '.sh') throw new Error(`Script path extension is not ".sh": ${script.path}`);
+
+    const folder = await stat(execPath);
+    if (!folder) throw new Error(`ExecPath does not exist: ${execPath}`);
+    if (!folder.isDirectory()) throw new Error(`ExecPath is not a directory: ${execPath}`);
+    if (!path.isAbsolute(execPath)) throw new Error(`ExecPath is not absolute: ${execPath}`);
+    await assertDirectoryWritable(execPath);
 }

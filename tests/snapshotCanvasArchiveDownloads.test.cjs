@@ -10,9 +10,27 @@ const {CancelledFailure, Context} = require('@temporalio/activity');
 const JSZip = require('jszip');
 const {RENDER_TIMEOUT_MS} = require('../src/constants');
 const {Chrome} = require('../src/capture/chrome');
+const {WorkerRun} = require('../src/workers/workerRun');
 const {snapshotCanvasArchiveDownloads} = require('../src/activities/snapshotCanvasArchiveDownloads');
 
+const {describeRunningTasks} = require('../src/workers/runningTasks');
 const {makePng} = require('./helpers/png.cjs');
+
+// Copies use the real disk, which takes a moment that mocked timers don't show.
+async function waitUntil(condition) {
+    const deadline = performance.now() + 5000;
+    while (!condition()) {
+        assert.ok(performance.now() < deadline, `timed out waiting for ${condition}`);
+        await flush();
+    }
+}
+async function tickUntil(f, result) {
+    let settled = false;
+    result.finally(() => (settled = true)).catch(() => {});
+    const deadline = performance.now() + 5000;
+    while (!settled && performance.now() < deadline) await f.tick(50);
+    return result;
+}
 
 const finalCanvas = makePng(640, 480);
 const done = {type: 'status', data: 'done'};
@@ -41,7 +59,8 @@ function fixture(t, onNavigate = () => {}) {
     t.mock.method(Context, 'current', () => ({
         cancellationSignal: activity.signal,
         log: {info: noop, warn: noop, error: noop},
-        heartbeat: noop,
+        heartbeat: details => state.heartbeats.push(details),
+        info: {workflowExecution: {workflowId: 'job/s1-f2'}},
     }));
     const browser = new EventEmitter();
     const page = new EventEmitter();
@@ -50,6 +69,7 @@ function fixture(t, onNavigate = () => {}) {
     const child = fakeWindow(main.window);
     const state = {
         captures: 0,
+        heartbeats: [],
         closes: 0,
         detached: 0,
         disconnected: 0,
@@ -94,7 +114,6 @@ function fixture(t, onNavigate = () => {}) {
     t.mock.method(Chrome.prototype, 'launch', async () => browser);
     const close = t.mock.method(Chrome.prototype, 'close', async () => {
         state.closes++;
-        state.publishedBeforeClose = fs.readdirSync(outputRootPath).filter(name => !name.startsWith('.capture-'));
         // Closing Chrome closes its page and connection too.
         page.emit('close');
         browser.emit('disconnected');
@@ -118,6 +137,10 @@ function fixture(t, onNavigate = () => {}) {
         t.mock.timers.tick(ms);
         await flush();
     };
+    const untilLoaded = async () => {
+        await waitUntil(() => state.config);
+        await flush();
+    };
     const begin = (guid = 'guid-1', suggestedFilename = 'drawing.svg') => client.emit('Browser.downloadWillBegin', {guid, suggestedFilename});
     function complete(guid = 'guid-1') {
         fs.writeFileSync(path.join(state.downloadPath, guid), 'export-' + guid);
@@ -125,13 +148,14 @@ function fixture(t, onNavigate = () => {}) {
     }
     function assertCleanup() {
         assert.equal(state.closes, 1);
-        assert.ok(!fs.readdirSync(outputRootPath).some(name => name.startsWith('.capture-')), 'the capture folder is removed');
+        assert.ok(!fs.readdirSync(outputRootPath).some(name => name.startsWith('.capture-')), 'no unfinished copy is left');
+        assert.ok(!fs.readdirSync(WorkerRun.current.path).some(name => name.startsWith('capture-')), 'the local files are removed');
     }
     function assertNoOutput() {
         assert.deepEqual(fs.readdirSync(outputRootPath), []);
         assert.equal(state.captures, 0);
     }
-    return {start, tick, begin, complete, main, child, page, client, state, activity, close, outputRootPath, assertCleanup, assertNoOutput};
+    return {start, tick, untilLoaded, begin, complete, main, child, page, client, state, activity, close, outputRootPath, assertCleanup, assertNoOutput};
 }
 
 test('an immediate done captures the retained final canvas once, with no archive', async t => {
@@ -140,7 +164,7 @@ test('an immediate done captures the retained final canvas once, with no archive
         post({type: 'status', data: 'error', message: 'late'});
     });
     const result = f.start();
-    await flush();
+    await f.untilLoaded();
     await f.tick(100);
     const {archive, screenshot} = await result;
     assert.equal(archive, '');
@@ -155,7 +179,7 @@ test('an immediate done captures the retained final canvas once, with no archive
 test('done waits for CDP completion and archives each file under its output name', async t => {
     const f = fixture(t);
     const result = f.start();
-    await flush();
+    await f.untilLoaded();
     f.begin();
     f.main.post(done);
     await flush();
@@ -179,7 +203,7 @@ test('done waits for CDP completion and archives each file under its output name
 test('foreign, unrelated and malformed events leave the listener waiting for a valid payload', async t => {
     const f = fixture(t);
     const result = f.start();
-    await flush();
+    await f.untilLoaded();
     assert.equal(f.child.events.listenerCount('message'), 0);
     f.main.post(done, {source: f.child.window});
     f.main.post(done, {origin: 'https://wrong.test'});
@@ -213,7 +237,7 @@ for (const [name, trigger, expected] of [
     test(name + ' skips capture and publication', async t => {
         const f = fixture(t);
         const rejection = assert.rejects(f.start(), error => !(error instanceof CancelledFailure) && expected.test(error.message));
-        await flush();
+        await f.untilLoaded();
         f.begin();
         f.complete();
         await trigger(f);
@@ -228,7 +252,7 @@ test('Temporal cancellation wins over a late done', async t => {
     const f = fixture(t);
     const cancelled = new CancelledFailure('activity cancelled');
     const rejection = assert.rejects(f.start(), error => error === cancelled);
-    await flush();
+    await f.untilLoaded();
     f.begin();
     f.activity.abort(cancelled);
     f.complete();
@@ -238,21 +262,56 @@ test('Temporal cancellation wins over a late done', async t => {
     f.assertCleanup();
 });
 
-test('a finished frame is published before Chrome closes, and kept when Chrome will not close', async t => {
+test('a finished frame is published when Chrome will not close', async t => {
     const f = fixture(t);
     f.close.mock.mockImplementation(async () => {
         f.state.closes++;
-        f.state.publishedBeforeClose = fs.readdirSync(f.outputRootPath).filter(name => !name.startsWith('.capture-'));
         throw new Error('Process group 1 is still running after a force-stop');
     });
     const result = f.start();
-    await flush();
+    await f.untilLoaded();
     f.main.post(done);
     await flush();
     await f.tick(100);
     const {screenshot} = await result;
-    assert.deepEqual(f.state.publishedBeforeClose, ['seed.002.png']);
     assert.deepEqual(fs.readFileSync(screenshot), finalCanvas);
+    f.assertCleanup();
+});
+
+test('a finished frame waits for its folder without rendering again, whatever the render limit', async t => {
+    const f = fixture(t);
+    const result = f.start({timeout: 10_000});
+    await f.untilLoaded();
+    fs.renameSync(f.outputRootPath, `${f.outputRootPath}-away`);
+    f.main.post(done);
+    await flush();
+    await f.tick(100);
+    await waitUntil(() => describeRunningTasks()[0].includes('waiting for'));
+    assert.equal(f.state.closes, 1, 'Chrome has closed by now');
+    for (let i = 0; i < 20; i++) await f.tick(2000);
+    assert.deepEqual(f.state.heartbeats.at(-1), {waitingFor: f.outputRootPath});
+    assert.equal(fs.existsSync(f.outputRootPath), false, 'the missing folder is not created');
+    fs.renameSync(`${f.outputRootPath}-away`, f.outputRootPath);
+    const {screenshot} = await tickUntil(f, result);
+    assert.deepEqual(fs.readFileSync(screenshot), finalCanvas);
+    assert.equal(f.state.captures, 1);
+    f.assertCleanup();
+});
+
+test('a cancel while a finished frame waits for its folder removes the local files', async t => {
+    const f = fixture(t);
+    const cancelled = new CancelledFailure('activity cancelled');
+    const rejection = assert.rejects(f.start(), error => error === cancelled);
+    await f.untilLoaded();
+    fs.renameSync(f.outputRootPath, `${f.outputRootPath}-away`);
+    f.main.post(done);
+    await flush();
+    await f.tick(100);
+    await waitUntil(() => describeRunningTasks()[0].includes('waiting for'));
+    f.activity.abort(cancelled);
+    await rejection;
+    fs.renameSync(`${f.outputRootPath}-away`, f.outputRootPath);
+    assert.deepEqual(fs.readdirSync(f.outputRootPath), []);
     f.assertCleanup();
 });
 
@@ -278,7 +337,7 @@ for (const [name, dataURL, expected] of [
         const existing = ['seed.002.png', 'seed.002.zip'];
         for (const filename of existing) fs.writeFileSync(path.join(f.outputRootPath, filename), 'previous render');
         const rejection = assert.rejects(f.start(), expected);
-        await flush();
+        await f.untilLoaded();
         f.begin();
         f.complete();
         f.main.post(done);
@@ -295,7 +354,7 @@ for (const [name, dataURL, expected] of [
 test('a canceled download fails the activity independently of Temporal cancellation', async t => {
     const f = fixture(t);
     const rejection = assert.rejects(f.start(), error => !(error instanceof CancelledFailure) && /Download canceled/.test(error.message));
-    await flush();
+    await f.untilLoaded();
     f.begin();
     f.client.emit('Browser.downloadProgress', {guid: 'guid-1', state: 'canceled'});
     f.main.post(done);
@@ -307,7 +366,7 @@ test('a canceled download fails the activity independently of Temporal cancellat
 test('download timeout after done skips capture and closes the page', async t => {
     const f = fixture(t);
     const rejection = assert.rejects(f.start(), /download wait exceeded render timeout/);
-    await flush();
+    await f.untilLoaded();
     f.begin();
     f.main.post(done);
     await flush();
@@ -331,7 +390,7 @@ for (const [captureType, limit] of [
         const rejection = assert.rejects(result, new RegExp(`exceeded render timeout of ${limit}ms`)).then(() => {
             settled = true;
         });
-        await flush();
+        await f.untilLoaded();
         await f.tick(limit - 1);
         assert.equal(settled, false);
         await f.tick(1);

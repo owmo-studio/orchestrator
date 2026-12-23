@@ -3,6 +3,7 @@ const {execFileSync, spawn} = require('node:child_process');
 const path = require('node:path');
 const {test} = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
+const {makeDrive} = require('./helpers/fakeDrive.cjs');
 const {until} = require('./helpers/until.cjs');
 
 // A stand-in worker with one task that ends after `ms`, unless it is told to stop.
@@ -79,3 +80,41 @@ test('a Mac is kept awake until the worker ends, even if it is killed', {skip: p
     await exited;
     await until(() => !findCaffeinate());
 });
+
+// Ends with a file call that never returns.
+const stuckWorker = `
+const fs = require('node:fs');
+const {trackDriveCall} = require('./src/common/drives');
+const {handleEarlyStopSignals} = require('./src/workers/shutdown');
+handleEarlyStopSignals(async () => {
+    await new Promise(resolve => setTimeout(resolve, 200));
+    console.log('cleaned up');
+});
+if (process.argv[1]) void trackDriveCall(() => fs.promises.open(process.argv[1]));
+setInterval(() => {}, 1000);
+console.log('ready');
+`;
+
+for (const [name, hangs] of [
+    ['a stop during startup cleans up first, though npm passes Ctrl+C on twice', false],
+    ['a file call that never returns does not keep a stopped worker open', true],
+]) {
+    test(name, async t => {
+        const drive = makeDrive(t);
+        const pipe = path.join(path.dirname(drive.files), 'hang');
+        const child = spawn(process.execPath, ['--require', 'ts-node/register', '-e', stuckWorker, ...(hangs ? [pipe] : [])], {
+            cwd: path.join(__dirname, '..'),
+            stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        t.after(() => child.kill('SIGKILL'));
+        let output = '';
+        for (const stream of [child.stdout, child.stderr]) stream.on('data', data => (output += data));
+        const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve(signal ?? code)));
+        await until(() => output.includes('ready'));
+        child.kill('SIGINT');
+        await delay(100);
+        child.kill('SIGINT');
+        assert.equal(await Promise.race([exited, delay(10_000, 'still open')]), hangs ? 'SIGKILL' : 1);
+        assert.match(output, hangs ? /Stopping\.\ncleaned up\nA drive doesn't answer/ : /Stopping\.\ncleaned up\n$/);
+    });
+}

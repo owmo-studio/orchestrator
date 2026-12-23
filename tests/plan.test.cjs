@@ -345,6 +345,7 @@ test('tasks can be listed by state, sequence and page', () => {
             startedAt: '1970-01-01T00:00:01.000Z',
             finishedAt: '1970-01-01T00:00:02.000Z',
             outputPath: `${OUTPUT_PATH}/a.0001.png`,
+            waitingFor: null,
         },
     ]);
     assert.deepEqual(

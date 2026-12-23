@@ -5,8 +5,9 @@ const {Client, Connection} = require('@temporalio/client');
 const {perPool} = require('../src/jobs/allocator');
 const {ensureQueue, findJobsFromOtherVersions} = require('../src/jobs/lookup');
 const {Orchestrator} = require('../src/jobs/orchestrator');
+const {createServer} = require('../src/workers/server');
 const {defineJob, frames, OUTPUT_PATH, script} = require('./helpers/jobs.cjs');
-const {gate, openLab, startLabServer, waitFor, workerStopped} = require('./helpers/server.cjs');
+const {driveMissing, gate, openLab, startLabServer, waitFor, workerStopped} = require('./helpers/server.cjs');
 
 // Each test gets its own namespace, so they share one server without sharing a queue.
 const tests = {};
@@ -132,6 +133,73 @@ serverTest('stopping a worker does not use up a run', {}, async lab => {
     assert.equal(runs, 8);
     const {tasks} = await lab.orchestrator.listTasks(id, {sequence: 1});
     assert.equal(tasks[0].runs, 3);
+});
+
+serverTest('a task that machines keep handing back uses no runs, however often it happens', {workers: {capture: 1}}, async lab => {
+    let runs = 0;
+    lab.run = async () => {
+        if (++runs === 2) throw new Error('blip');
+        if (runs <= 150) throw workerStopped();
+    };
+    const id = await lab.orchestrator.submit(defineJob({sequence: frames(1)}));
+    await lab.waitFor(id, job => job.status === 'done');
+    assert.equal(runs, 151);
+    const {tasks} = await lab.orchestrator.listTasks(id, {sequence: 1});
+    assert.equal(tasks[0].runs, 2, 'the blip and the run that finished');
+    // The task continued in new runs, so its history stays short.
+    await waitFor(async () => (await lab.client.workflow.count(`WorkflowId = '${id}/s1-f1'`)).count > 1, 'a second run of the task');
+});
+
+serverTest("a task whose drive is missing says so, uses no runs, and doesn't hold up another job", {workers: {capture: 1}}, async lab => {
+    let isConnected = false;
+    lab.run = async id => {
+        if (id.startsWith('away') && !isConnected) throw driveMissing();
+    };
+    const id = await lab.orchestrator.submit(defineJob({seeds: ['away'], sequence: frames(1)}));
+    await lab.waitFor(id, job => job.active[0]?.error === 'not connected');
+    assert.equal((await lab.orchestrator.getJob(id)).active[0].runs, 0);
+    const other = await lab.orchestrator.submit(defineJob({seeds: ['here'], sequence: frames(20)}));
+    await lab.waitFor(other, job => job.status === 'done');
+    assert.equal((await lab.orchestrator.getJob(id)).frames.done, 0);
+    await waitFor(async () => lab.log.filter(name => name.startsWith('away')).length >= 2, 'another try');
+    isConnected = true;
+    await lab.waitFor(id, job => job.status === 'done');
+    const {tasks} = await lab.orchestrator.listTasks(id, {sequence: 1});
+    assert.deepEqual([tasks[0].runs, tasks[0].error], [1, null]);
+});
+
+serverTest('the server knows at once that a cancelled job wants nothing more, even with no worker to pass that on', {workers: {capture: 1}}, async lab => {
+    const infos = [];
+    lab.run = async (id, params, context) => {
+        infos.push(context.info);
+        // Like a finished frame on a machine that is offline.
+        await new Promise(resolve => setTimeout(resolve, 60_000).unref());
+    };
+    const {isWanted} = createServer(lab.client, lab.connection);
+    const [first, second] = await Promise.all(['a', 'b'].map(seed => lab.orchestrator.submit(defineJob({seeds: [seed], sequence: frames(1)}))));
+    await waitFor(async () => infos.length === 1, 'a frame to start');
+    assert.equal(await isWanted(infos[0]), true);
+    await lab.stopMovingJobs();
+    const id = infos[0].workflowExecution.workflowId.split('/')[0];
+    assert.ok([first, second].includes(id));
+    await lab.client.workflow.getHandle(id).cancel();
+    assert.equal(await isWanted(infos[0]), false);
+    await lab.client.workflow.getHandle(infos[0].workflowExecution.workflowId).terminate();
+    assert.equal(await isWanted(infos[0]), false);
+});
+
+serverTest('a finished frame that waits for its drive says so', {workers: {capture: 1}}, async lab => {
+    const hold = gate();
+    lab.run = () => hold.opened;
+    const id = await lab.orchestrator.submit(defineJob({sequence: frames(1)}));
+    await lab.waitFor(id, job => job.active[0]?.id === 's1-f1' && job.active[0].state === 'running');
+    assert.equal((await lab.orchestrator.getJob(id)).active[0].waitingFor, null);
+    lab.waitingFor = '/Volumes/Renders';
+    await lab.waitFor(id, job => job.active[0].waitingFor === '/Volumes/Renders');
+    const {tasks} = await lab.orchestrator.listTasks(id, {states: ['running']});
+    assert.equal(tasks[0].waitingFor, '/Volumes/Renders');
+    hold.open();
+    await lab.waitFor(id, job => job.status === 'done');
 });
 
 serverTest('jobs run in the order submitted, and an urgent one waits for no more than the pool', {workers: {capture: 1}}, async lab => {

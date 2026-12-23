@@ -10,10 +10,16 @@ const POLL_INTERVAL_MS = 100;
 
 // One Chrome for one capture, with its own profile.
 export class Chrome {
+    static readonly #open = new Set<Chrome>();
     readonly #profilePath = WorkerRun.current.makeChromeProfile();
     #launch: Promise<Browser> | undefined;
 
+    static async closeAll(): Promise<void> {
+        await Promise.all([...this.#open].map(chrome => chrome.close()));
+    }
+
     launch(): Promise<Browser> {
+        Chrome.#open.add(this);
         this.#launch = puppeteer.launch({
             headless: true,
             args: ['--hide-scrollbars', '--enable-gpu', '--no-zygote', '--no-sandbox'],
@@ -48,6 +54,7 @@ export class Chrome {
         }
         for (const group of groups) await killGroup(group);
         fs.rmSync(this.#profilePath, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});
+        Chrome.#open.delete(this);
         return groups.length > 0 ? 'force-stopped' : 'closed';
     }
 

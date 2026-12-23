@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
 const {WorkerRun} = require('../src/workers/workerRun');
+const {makeDrive} = require('./helpers/fakeDrive.cjs');
 const {isRunning, until} = require('./helpers/until.cjs');
 
 function fixture(t) {
@@ -16,12 +17,13 @@ function fixture(t) {
         for (const pid of pids) if (isRunning(pid)) process.kill(pid, 'SIGKILL');
         fs.rmSync(root, {recursive: true, force: true});
     });
-    async function startWorker(withChrome = '') {
+    async function startWorker(withChrome = '', drive) {
         const child = spawn(
             process.execPath,
-            ['--require', 'ts-node/register', path.join(__dirname, 'helpers/crashedWorker.cjs'), runsPath, outputPath, withChrome],
+            ['--require', 'ts-node/register', path.join(__dirname, 'helpers/crashedWorker.cjs'), runsPath, drive?.path ?? outputPath, withChrome],
             {
                 stdio: ['ignore', 'pipe', 'inherit'],
+                env: {...process.env, ...drive?.env, ...(drive && {NODE_OPTIONS: `--require ${path.join(__dirname, 'helpers/fakeDrive.cjs')}`})},
             },
         );
         const state = JSON.parse(await new Promise(resolve => child.stdout.once('data', resolve)));
@@ -47,25 +49,38 @@ test("a new worker clears up after one that crashed, and leaves a running worker
     const run = await WorkerRun.start(f.runsPath);
     await until(() => ![crashed.chromePid, crashed.scriptPid, crashed.scriptChild, crashed.leftoverPid].some(isRunning));
     assert.equal(fs.existsSync(crashed.runPath), false);
-    assert.equal(fs.existsSync(crashed.stagingPath), false);
+    assert.equal(fs.existsSync(crashed.partialPath), false);
 
     assert.ok([running.scriptPid, running.scriptChild, running.leftoverPid].every(isRunning));
-    assert.deepEqual(fs.readdirSync(f.outputPath).sort(), ['.capture-from-elsewhere', path.basename(running.stagingPath)].sort());
+    assert.ok(fs.existsSync(running.capturePath));
+    assert.deepEqual(fs.readdirSync(f.outputPath).sort(), ['.capture-from-elsewhere', path.basename(running.partialPath)].sort());
     assert.deepEqual(fs.readdirSync(f.runsPath).sort(), [run.path, running.runPath].map(p => path.basename(p)).sort());
 });
 
-test('a capture folder on a missing drive is removed once the drive is back', async t => {
+test('an unfinished copy on a missing drive is removed once the drive is back', async t => {
+    t.mock.method(console, 'log', () => {});
+    const f = fixture(t);
+    const drive = makeDrive(t);
+    const crashed = await f.startWorker('', drive);
+    await crashed.crash();
+    drive.install();
+    drive.set('gone');
+    await WorkerRun.start(f.runsPath);
+    assert.deepEqual(fs.readdirSync(crashed.runPath).sort(), ['partial', 'worker.json'], 'only the record is kept');
+    drive.set('on');
+    assert.equal(fs.readdirSync(drive.files).length, 1);
+    await WorkerRun.start(f.runsPath);
+    assert.deepEqual(fs.readdirSync(drive.files), []);
+    assert.equal(fs.existsSync(crashed.runPath), false);
+});
+
+test('an unfinished copy in a folder that was deleted is forgotten', async t => {
     t.mock.method(console, 'log', () => {});
     const f = fixture(t);
     const crashed = await f.startWorker();
     await crashed.crash();
-    fs.renameSync(f.outputPath, `${f.outputPath}-unplugged`);
+    fs.rmSync(f.outputPath, {recursive: true});
     await WorkerRun.start(f.runsPath);
-    assert.equal(fs.existsSync(f.outputPath), false, 'the missing folder is not created');
-    assert.ok(fs.existsSync(crashed.runPath));
-    fs.renameSync(`${f.outputPath}-unplugged`, f.outputPath);
-    await WorkerRun.start(f.runsPath);
-    assert.deepEqual(fs.readdirSync(f.outputPath), []);
     assert.equal(fs.existsSync(crashed.runPath), false);
 });
 
@@ -97,20 +112,33 @@ test("another program's leftovers are left alone when their group has the ID of 
     assert.ok(isRunning(childPid));
 });
 
-test('a capture folder is removed by a later worker when its drive goes away during the capture', async t => {
+test('an unfinished copy is removed by a later worker when its drive goes away during the copy', async t => {
     t.mock.method(console, 'log', () => {});
     const f = fixture(t);
+    const drive = makeDrive(t);
+    drive.install();
     const run = await WorkerRun.start(f.runsPath);
-    const stagingPath = run.makeStagingDirectory(f.outputPath);
-    fs.renameSync(f.outputPath, `${f.outputPath}-unplugged`);
-    run.removeStagingDirectory(stagingPath);
+    const partialPath = run.trackPartialFile(drive.path);
+    await fs.promises.writeFile(partialPath, 'half a frame');
+    drive.set('gone');
+    await run.removePartialFile(partialPath);
     run.remove();
-    fs.renameSync(`${f.outputPath}-unplugged`, f.outputPath);
-    assert.ok(fs.existsSync(stagingPath));
+    drive.set('on');
+    assert.equal(fs.readdirSync(drive.files).length, 1);
     // The worker that made it has ended by the time the next one starts.
     const recordPath = path.join(run.path, 'worker.json');
     fs.writeFileSync(recordPath, JSON.stringify({...JSON.parse(fs.readFileSync(recordPath, 'utf8')), startedAt: 'earlier'}));
     await WorkerRun.start(f.runsPath);
-    assert.deepEqual(fs.readdirSync(f.outputPath), []);
+    assert.deepEqual(fs.readdirSync(drive.files), []);
     assert.equal(fs.existsSync(run.path), false);
+});
+
+test("a running worker's files look recently used, so macOS doesn't clear them", async t => {
+    const f = fixture(t);
+    const run = await WorkerRun.start(f.runsPath);
+    const files = [path.join(run.path, 'worker.json'), path.join(run.makeCaptureDirectory(), 'capture.png')];
+    fs.writeFileSync(files[1], 'a finished frame');
+    for (const file of files) fs.utimesSync(file, 0, 0);
+    run.touch();
+    for (const file of files) assert.ok(Date.now() - fs.statSync(file).mtimeMs < 60_000);
 });

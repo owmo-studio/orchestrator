@@ -7,6 +7,7 @@ import {parseArgs} from 'util';
 import {v4 as uuidv4} from 'uuid';
 import {getMinimumPadding, parseFrameRanges} from '../common/frameRanges';
 import {doesDirectoryExist, getDirectoryDateString, makeHashStringUsingPRNG} from '../common/helpers';
+import {getOutputRoot} from '../common/outputRoot';
 import {getTemporalAddress} from '../common/temporalAddress';
 import type {CaptureType, ScriptConfig} from '../interfaces';
 import {checkJob, findFrameProblems, findScriptProblems, findSeedProblems, findURLProblems, InvalidJobError, readJobFile} from '../jobs/jobFile';
@@ -60,7 +61,6 @@ function describe(definition: JobDefinition): string {
 }
 
 async function askForJob(id: string): Promise<JobDefinition> {
-    const isProduction = process.env.NODE_ENV === 'production';
     const goal = await select({
         message: 'What do you want to do?',
         choices: [
@@ -84,7 +84,7 @@ async function askForJob(id: string): Promise<JobDefinition> {
 
     const outputRootPath = await input({
         message: 'Output root directory path:',
-        default: isProduction ? (process.env.OUTPUT_ROOT_PATH ?? path.dirname(__dirname)) : `${path.join(path.dirname(__dirname), '..', 'out')}`,
+        default: getOutputRoot(),
         validate: path => doesDirectoryExist(path),
     });
 

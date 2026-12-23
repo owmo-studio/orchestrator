@@ -5,6 +5,7 @@
 ### Breaking changes
 
 - Jobs submitted to earlier versions can't be carried over. Finish or cancel every job before you upgrade, including any that are stuck. A worker now refuses to start while a job from another version is open, and names it.
+- `npm run worker.prod` needs `OUTPUT_ROOT_PATH` in `.env`. A worker that runs scripts also needs `ffmpeg`, unless `SCRIPT_TOOLS` says otherwise.
 - A job whose pre/post scripts don't exist on the machine that submits it is refused.
 - Removed the worker's `--relaunch` option. Each capture now has its own Chrome, so there is nothing to relaunch.
 - The test server from `npm run temporal` moved to port 7234, with its web UI on 8234. `npm run worker` and `npm run submit` use it, so they can't reach a production server by accident.
@@ -19,6 +20,10 @@
 - One JSON file can hold a whole job. Each job saves its own as `job.json` in its output folder, and `npm run submit -- --file job.json` runs it again.
 - A job file can set a time limit for each frame. A frame that passes it counts as a failed run.
 - Jobs are checked before they start, including the web address, output folder, scripts, seeds and frame ranges. Every problem is listed at once.
+- A worker checks its machine before it takes work: the output drive, Chrome and the GPU, the tools that scripts need, and the versions of other workers. It lists every problem at once.
+- A machine whose output drive disconnects takes no new work, and carries on when the drive is back. No runs are used up.
+- Captures are kept on the machine's own disk until they are complete, then copied to the output folder. If the drive is missing by then, the finished frame waits for it instead of rendering again.
+- `npm run jobs -- workers` lists every worker, what it's doing and what it's waiting for.
 - The `Orchestrator` class does everything the commands do, ready for a UI.
 - `npm run server` runs a production Temporal server in Docker, from a setup kept in this repo. It saves jobs in a database with daily backups, keeps finished jobs for 30 days and restarts by itself.
 - Test and production queues use one partition, which reliable priorities depend on.
