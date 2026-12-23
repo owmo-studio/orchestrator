@@ -34,23 +34,6 @@ export function ignoreClosedTerminal(): void {
     for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
 }
 
-// `summary` is shown again after each clear.
-export function createTerminalAutoClear(params: {workerLabel: string; summary: string; intervalMs?: number}): (() => void) | null {
-    if (!process.stdout.isTTY) return null;
-
-    const intervalMs = params.intervalMs ?? 15 * 60 * 1000;
-    const intervalId = setInterval(() => {
-        process.stdout.write('\x1b[2J\x1b[3J\x1b[H');
-        console.log(`${params.summary}\n\n${withTime('Cleared the screen.')}`);
-        logProcessEvent({
-            event: 'terminal.auto_cleared',
-            data: {workerLabel: params.workerLabel, intervalMs},
-        });
-    }, intervalMs);
-
-    return () => clearInterval(intervalId);
-}
-
 // Names the terminal's tab until this process ends.
 export function setTerminalTitle(title: string): void {
     if (!process.stdout.isTTY) return;

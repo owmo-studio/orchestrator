@@ -7,7 +7,7 @@ import {Chrome} from '../capture/chrome';
 import {executeScript, findClosedWorkflows, findOrphanedTasks, listOpenJobs, makeOutputDirectory, snapshotCanvasArchiveDownloads} from '../activities';
 import {getEnvironment} from '../common/environment';
 import {delay} from '../common/helpers';
-import {createTerminalAutoClear, ignoreClosedTerminal, logProcessEvent, setTerminalTitle} from '../common/logging';
+import {ignoreClosedTerminal, logProcessEvent, setTerminalTitle} from '../common/logging';
 import {getOutputRoot} from '../common/outputRoot';
 import {findTemporalAddress, getTemporalAddress} from '../common/temporalAddress';
 import {
@@ -97,7 +97,6 @@ async function run(): Promise<void> {
     }
 
     const {client, connection} = await connecting;
-    const stopAutoClear = createTerminalAutoClear({workerLabel: `worker ${args.profile}`, summary});
     setServer(createServer(client, connection));
     await ensureQueue(client, {replaceOtherVersion: true});
     const drives = DriveWatch.current;
@@ -151,7 +150,6 @@ async function run(): Promise<void> {
 
     const stopTakingWork = () => {
         isStopping = true;
-        stopAutoClear?.();
         for (const worker of workers) if (worker.getState() === 'RUNNING') worker.shutdown();
     };
     handleStopSignals({stopTakingWork});

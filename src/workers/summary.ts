@@ -29,7 +29,7 @@ export function getWorkerTitle(environment: Environment, profileName: string): s
     return `${capitalize(environment)} worker: ${profileName}`;
 }
 
-// What a worker shows when it starts, and again each time its terminal is cleared.
+// What a worker shows when it starts.
 export function describeWorker({title, environment, profile, server, outputRoot, code}: Params): string {
     // Testing code that isn't finished is normal, but in production it would render real frames.
     const warning = environment === 'production' && code ? describeUnreleased(code) : undefined;

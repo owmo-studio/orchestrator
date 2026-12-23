@@ -9,11 +9,12 @@
 
 ### Features
 
-- A worker shows whether it's for production or a test when it starts, with its server, output folder and what it runs. The terminal's tab shows it too, and it comes back each time the screen is cleared.
+- A worker shows whether it's for production or a test when it starts, with its server, output folder and what it runs. The terminal's tab shows which one it is too.
 - A production worker warns you when its code has uncommitted changes or isn't on the `main` branch.
 - `npm run submit` shows every setting of the job, and where it's going, before you confirm.
 - `.env.example` lists the settings that production needs.
 - A worker's screen shows only what happens to its jobs, one line at a time: what started, how long it took, and why it failed. What artwork and scripts print shows once a minute at most. Temporal's own messages are gone, except its warnings and errors.
+- A worker no longer clears its screen every 15 minutes, so you can scroll back to anything it did.
 
 ### Fixes
 
