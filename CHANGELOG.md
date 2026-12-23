@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.1 — 2026-12-22
+
+### Fixes
+
+- Every file that artwork downloads is now collected, however many it starts at once. Chrome silently dropped all but 10 a second, so a fast Looking Glass image could lose most of its views.
+- A frame fails with a clear error when Chrome starts fewer downloads than the artwork asked for, instead of publishing an incomplete zip.
+
 ## 0.11.0 — 2026-12-22
 
 ### Breaking changes

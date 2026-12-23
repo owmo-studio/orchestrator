@@ -8,6 +8,7 @@ import {assertDirectoryWritable, composeEngineConfigURL, createZipArchive} from 
 import {logActivity} from '../common/logging';
 import {assertCompletePng} from '../common/png';
 import {Chrome} from '../capture/chrome';
+import {startEveryDownload} from '../capture/downloads';
 import {publishFile} from '../capture/publish';
 import {RenderFrame} from '../interfaces';
 import type {TaskResult} from '../jobs/types';
@@ -24,6 +25,8 @@ interface Output {
 type Log = (type: 'info' | 'warn' | 'error', status: string, message?: string, data?: object) => void;
 
 const HEARTBEAT_INTERVAL_MS = 5000;
+// Chrome usually takes milliseconds, but a busy machine can take much longer.
+const DOWNLOAD_START_TIMEOUT_MS = 30_000;
 
 type TerminalStatus = {type: 'status'; data: 'done' | 'cancelled'} | {type: 'status'; data: 'error'; message: string};
 
@@ -221,6 +224,7 @@ async function render(params: RenderFrame, directory: string, signal: AbortSigna
             }),
         );
         await wait('install render listener', () => page.evaluateOnNewDocument(listenForRenderStatus));
+        await wait('install download starter', () => page.evaluateOnNewDocument(startEveryDownload));
         page.on('console', message => log('info', 'CONSOLE', message.text()));
         await wait('setCacheEnabled', () => page.setCacheEnabled(false));
         await wait('setViewport', () => page.setViewport({width: params.width, height: params.height, deviceScaleFactor: 1}));
@@ -235,6 +239,12 @@ async function render(params: RenderFrame, directory: string, signal: AbortSigna
 
         // CDP announces downloads independently of the page's terminal message.
         await allowDownloadAnnouncements(100);
+        const requested = await wait('count downloads', () => page.evaluate(() => window.owmoRequestedDownloads));
+        const startDeadline = Date.now() + DOWNLOAD_START_TIMEOUT_MS;
+        while (downloads.size < requested) {
+            if (Date.now() >= startDeadline) throw new RendererError(`Chrome started only ${downloads.size} of the artwork's ${requested} downloads`);
+            await allowDownloadAnnouncements(100);
+        }
         if (downloads.size) {
             await allowDownloadAnnouncements(1000);
             // Map iteration also visits downloads announced while an earlier one is pending.

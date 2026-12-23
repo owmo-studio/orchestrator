@@ -91,18 +91,20 @@ function fixture(t, onNavigate = () => {}) {
             };
         },
     };
-    const run = (fn, window) => vm.runInNewContext('(' + fn.toString() + ')()', {window, document});
-    let inject;
+    class EventTarget {}
+    class HTMLElement extends EventTarget {}
+    class HTMLAnchorElement extends HTMLElement {}
+    const run = (fn, window) => vm.runInNewContext('(' + fn.toString() + ')()', {window, document, EventTarget, HTMLElement, HTMLAnchorElement});
+    const injected = [];
     page.evaluateOnNewDocument = async fn => {
-        inject = fn;
+        injected.push(fn);
     };
     page.evaluate = async fn => run(fn, main.window);
     page.setCacheEnabled = async () => {};
     page.setViewport = async () => {};
     page.goto = async url => {
         state.config = JSON.parse(new URL(url).searchParams.get('config'));
-        run(inject, child.window);
-        run(inject, main.window);
+        for (const window of [child.window, main.window]) for (const fn of injected) run(fn, window);
         onNavigate(main.post);
     };
     client.send = async (method, options) => {
@@ -197,6 +199,35 @@ test('done waits for CDP completion and archives each file under its output name
     assert.equal(await zip.file('seed.drawing.svg').async('string'), 'export-guid-1');
     assert.equal(await zip.file('seed.second.svg').async('string'), 'export-guid-2');
     assert.deepEqual(fs.readdirSync(f.outputRootPath).sort(), [screenshot, archive].map(file => path.basename(file)).sort());
+    f.assertCleanup();
+});
+
+test('a download that Chrome is slow to start is still collected', async t => {
+    const f = fixture(t);
+    const result = f.start();
+    await f.untilLoaded();
+    f.main.window.owmoRequestedDownloads = 1;
+    f.main.post(done);
+    await f.tick(100);
+    for (let i = 0; i < 50; i++) await f.tick(100);
+    assert.equal(f.state.captures, 0);
+    f.begin();
+    f.complete();
+    const {archive} = await tickUntil(f, result);
+    assert.equal(path.basename(archive), 'seed.002.zip');
+    f.assertCleanup();
+});
+
+test('a frame fails when Chrome starts fewer downloads than the artwork asked for', async t => {
+    const f = fixture(t);
+    const result = f.start({timeout: 60 * 60 * 1000});
+    await f.untilLoaded();
+    f.main.window.owmoRequestedDownloads = 66;
+    f.begin();
+    f.complete();
+    f.main.post(done);
+    await assert.rejects(tickUntil(f, result), /Chrome started only 1 of the artwork's 66 downloads/);
+    f.assertNoOutput();
     f.assertCleanup();
 });
 
