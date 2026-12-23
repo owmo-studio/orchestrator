@@ -122,6 +122,21 @@ test('a worker waits while its drive is missing, and carries on when it returns'
     watch.stop();
 });
 
+test('a new worker waits a moment before it takes work', async t => {
+    const {tick, watch} = fixture(t);
+    await watch.start(ROOT);
+    const slots = new DriveSlots(1, watch, 3000);
+    let given = 0;
+    const first = slots.reserveSlot({}, signal).then(() => given++);
+    await flush();
+    assert.deepEqual([given, slots.tryReserveSlot()], [0, null]);
+    await tick(4000);
+    await first;
+    slots.releaseSlot();
+    assert.ok(slots.tryReserveSlot());
+    watch.stop();
+});
+
 test("a task for another job's missing drive is handed back, and the worker carries on", async t => {
     const {drives, watch} = fixture(t);
     await watch.start(ROOT);

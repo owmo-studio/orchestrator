@@ -25,7 +25,7 @@ export interface TaskFailed {
     failure: TaskFailure;
 }
 export type TaskEnded = {id: string; start: number; runs: number} & (
-    {outcome: 'finished'; result: TaskResult} | {outcome: 'suspended'; failure: TaskFailure} | {outcome: 'cancelled'}
+    {outcome: 'finished'; result: TaskResult} | {outcome: 'suspended'; failure: TaskFailure} | {outcome: 'cancelled'} | {outcome: 'stopped'}
 );
 export const taskFailed = defineSignal<[TaskFailed]>('taskFailed');
 export const taskEnded = defineSignal<[TaskEnded]>('taskEnded');

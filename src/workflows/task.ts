@@ -42,7 +42,7 @@ export interface TaskInput {
     // Workers take lower numbers first.
     priorityKey: number;
     work: Work;
-    // Runs used before the task continued in a new workflow run.
+    // Runs used before this workflow started.
     runs?: number;
 }
 
@@ -68,7 +68,8 @@ export async function task(input: TaskInput): Promise<void> {
                 throw err;
             }
             const type = getFailureType(err);
-            if (type === WORKER_STOPPED) continue;
+            // Gives up its spot too, so that stopping a worker makes room for a more important job.
+            if (type === WORKER_STOPPED) return await end({id, start, runs, outcome: 'stopped'});
             const failure = describeFailure(err);
             if (type === DRIVE_MISSING) {
                 handedBack++;

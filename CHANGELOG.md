@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.13.0 — 2026-12-23
+
+### Features
+
+- Jobs can be `urgent`, which runs before `high`. The others are unchanged, so existing job files still work.
+
+### Fixes
+
+- Stopping a worker with Ctrl+C twice makes room for the most important job, which the worker takes when it starts again. The dropped frame used to keep its place in the queue, so a worker could take two more ordinary frames before an urgent one.
+- Work dropped from a paused job waits until the job is resumed. Another worker used to take it straight away.
+
 ## 0.12.0 — 2026-12-23
 
 ### Breaking changes

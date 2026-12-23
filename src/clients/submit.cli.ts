@@ -185,6 +185,7 @@ async function askForJob(id: string): Promise<JobDefinition> {
     const priority = await select<Priority>({
         message: 'Priority:',
         choices: [
+            {name: 'urgent', value: 'urgent', description: 'Before every other job'},
             {name: 'high', value: 'high', description: 'Before every normal and low job'},
             {name: 'normal', value: 'normal', description: 'In the order submitted'},
             {name: 'low', value: 'low', description: 'After every other job'},

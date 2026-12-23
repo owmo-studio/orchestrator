@@ -4,6 +4,7 @@ const {spawnSync} = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const {after, before, test} = require('node:test');
+const {POOL_SIZE} = require('../src/constants');
 const {defineJob} = require('./helpers/jobs.cjs');
 const {startServer} = require('./helpers/server.cjs');
 const {isRunning, until} = require('./helpers/until.cjs');
@@ -51,6 +52,32 @@ test('a stop command hands the work back, and another worker takes it straight a
     await until(async () => (await job.view()).active[0]?.kind === 'capture');
     await job.cancel();
     assert.equal(f.read('finished').length, 1);
+    second.worker.kill('SIGTERM');
+    await second.exited;
+});
+
+test('stopping the only worker lets an urgent job go first when it starts again, though every spot was taken', async t => {
+    const f = workerLab(t, server);
+    const started = name => fs.existsSync(path.join(f.root, name, 'started'));
+    const names = Array.from({length: POOL_SIZE + 2}, (_, i) => `other${i}`);
+    const jobs = [];
+    for (const name of names) jobs.push(await f.submit({name}));
+    const first = await f.startWorker();
+    await until(() => names.filter(started).length === 4, START_TIMEOUT_MS);
+    await until(async () => (await Promise.all(jobs.map(job => job.view()))).filter(({active}) => active[0]?.id === 'pre-1').length === POOL_SIZE);
+    jobs.push(await f.submit({name: 'urgent', priority: 'urgent'}));
+    // Its script can only wait for a spot once its folder is there.
+    await until(() => fs.existsSync(path.join(f.root, 'urgent', 'job.json')));
+    await until(async () => (await jobs.at(-1).view()).status === 'waiting');
+    first.worker.kill('SIGTERM');
+    assert.equal((await first.exited).code, 0, first.output());
+    assert.equal(started('urgent'), false);
+    for (const name of names) fs.rmSync(path.join(f.root, name, 'started'), {force: true});
+
+    const second = await f.startWorker();
+    await until(() => names.filter(started).length + Number(started('urgent')) === 4, START_TIMEOUT_MS);
+    assert.ok(started('urgent'), second.output());
+    await Promise.all(jobs.map(job => job.cancel()));
     second.worker.kill('SIGTERM');
     await second.exited;
 });

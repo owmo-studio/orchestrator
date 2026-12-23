@@ -1,7 +1,7 @@
 // Plain data that describes jobs. The terminal commands use it now, and a UI can use the same shapes.
 import type {CaptureType, JobType, ScriptConfig} from '../interfaces';
 
-export const PRIORITIES = ['high', 'normal', 'low'] as const;
+export const PRIORITIES = ['urgent', 'high', 'normal', 'low'] as const;
 export type Priority = (typeof PRIORITIES)[number];
 
 export interface JobDefinition {

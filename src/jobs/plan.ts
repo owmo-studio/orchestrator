@@ -47,6 +47,8 @@ export interface PlanState {
 export interface ReadyTask {
     id: string;
     start: number;
+    // How many of its runs are used up.
+    runs: number;
     kind: TaskKind;
     pool: Pool;
     // True for work that belongs to the whole job instead of one sequence or frame.
@@ -152,7 +154,7 @@ export class JobPlan {
         this.#advance();
     }
 
-    // Puts a task that was cancelled back where it was.
+    // Puts a task that was cancelled or cut short back where it was.
     release(id: string): void {
         this.#find(id, 'active').chain.status = 'ready';
     }
@@ -333,6 +335,7 @@ export class JobPlan {
         const task: ReadyTask = {
             id: this.#idOf(location),
             start: chain.starts,
+            runs: chain.runs,
             kind: step.kind,
             pool: this.#poolOf(step)!,
             isJobTask: sequence === undefined,

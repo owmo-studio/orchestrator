@@ -55,7 +55,7 @@ export interface JobInput {
     };
 }
 
-const PRIORITY_KEYS: Record<Priority, number> = {high: 1, normal: 3, low: 5};
+const PRIORITY_KEYS: Record<Priority, number> = {urgent: 1, high: 2, normal: 3, low: 5};
 const QUEUE_RETRY_DELAY = '5 seconds';
 
 // One job. It asks the queue for spots, and starts a task workflow for each one it gets.
@@ -150,6 +150,7 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
                         jobName: definition.name,
                         id: ready.id,
                         start: ready.start,
+                        runs: ready.runs,
                         priorityKey: PRIORITY_KEYS[priority],
                         work: describeWork(definition, workflowId, ready),
                     },
@@ -256,7 +257,7 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
             } else if (end.outcome === 'suspended') {
                 plan.recordFailure(end.id, end.runs, end.failure);
                 plan.suspend(end.id);
-            } else if (ending) {
+            } else if (ending || end.outcome === 'stopped') {
                 plan.release(end.id);
             } else {
                 plan.recordFailure(end.id, end.runs, endedOutside('cancelled'));
