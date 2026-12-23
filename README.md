@@ -189,7 +189,7 @@ A new job waits for a spot if all 10 are taken, even if it's urgent. To let it i
 npm run flush
 ```
 
-This takes back the spot of every task that no worker has started, and gives the spots out again by priority. Running work carries on, and the next free worker takes the most important task. Flush after raising a job's priority too. If a job has scripts that run before its frames, flush again once they're done.
+This takes back the spot of every task that no worker has started, and gives the spots out again by priority. Running work carries on, and the next free worker takes the most important task. Flush after raising a job's priority too. If a job has scripts that run before its frames, flush once they're done, because only tasks that can start now get a spot.
 
 If you can't wait for a worker to finish, flush first, then press Ctrl+C twice on a worker and start it again. The work it dropped keeps its spot and starts over later.
 
