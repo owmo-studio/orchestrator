@@ -7,6 +7,7 @@ const {CancelledFailure} = require('@temporalio/activity');
 const {MockActivityEnvironment} = require('@temporalio/testing');
 const {executeScript} = require('../src/activities/executeScript');
 const {WorkerRun} = require('../src/workers/workerRun');
+const {ORIGIN} = require('./helpers/jobs.cjs');
 const {isRunning, until} = require('./helpers/until.cjs');
 
 function fixture(t, body) {
@@ -15,9 +16,9 @@ function fixture(t, body) {
     const scriptPath = path.join(execPath, 'test.sh');
     fs.writeFileSync(scriptPath, `#!/bin/bash\ncd "$1"\n${body}\n`);
     const logs = [];
-    const record = message => logs.push(message);
-    const env = new MockActivityEnvironment({}, {logger: {info: record, warn: record, error: record, debug: record, trace: record, log: record}});
-    const start = args => env.run(executeScript, {label: 'test', script: {path: scriptPath}, execPath, args});
+    t.mock.method(console, 'log', message => logs.push(message));
+    const env = new MockActivityEnvironment();
+    const start = args => env.run(executeScript, {label: 'seed', script: {path: scriptPath}, execPath, args}, ORIGIN);
     const readPid = name => until(() => fs.existsSync(path.join(execPath, name)) && Number(fs.readFileSync(path.join(execPath, name), 'utf8')));
     return {env, execPath, logs, readPid, start};
 }
@@ -29,18 +30,22 @@ test('a script gets its folder and arguments, and no input', async t => {
     assert.equal(fs.readFileSync(path.join(f.execPath, 'input.txt'), 'utf8'), '');
 });
 
-test('error output is logged while the script runs, and kept in the failure', async t => {
-    const f = fixture(t, 'echo "disk is full" >&2; while [ ! -f finish ]; do sleep 0.05; done; exit 3');
-    const result = f.start();
-    const rejection = assert.rejects(result, /Script exited with code 3. Error output: disk is full/);
-    await until(() => f.logs.some(line => line.includes('disk is full')));
-    fs.writeFileSync(path.join(f.execPath, 'finish'), '');
-    await rejection;
+test('a script shows when it starts and ends, and its output only in a failure', async t => {
+    const working = fixture(t, 'echo "frame 1"; echo "frame 2" >&2');
+    await working.start();
+    assert.deepEqual(
+        working.logs.map(line => line.slice(10)),
+        ['test: script test.sh for seed started', 'test: script test.sh for seed done in 0s'],
+    );
+    t.mock.restoreAll();
+    const failing = fixture(t, 'echo "disk is full" >&2; exit 3');
+    await assert.rejects(failing.start(), /Script exited with code 3. Error output: disk is full/);
+    assert.match(failing.logs.at(-1), /test: script test\.sh for seed failed after 0s, run 1 of 3: Script exited with code 3\. Error output: disk is full$/);
 });
 
 test('a long error output keeps its end', async t => {
     const f = fixture(t, 'head -c 300000 /dev/zero | tr "\\0" x >&2; echo "the cause" >&2; exit 1');
-    await assert.rejects(f.start(), err => err.message.length < 11000 && err.message.endsWith('the cause\n'));
+    await assert.rejects(f.start(), err => err.message.length === 2000 && err.message.endsWith('the cause\n') && err.stack.length < 4000);
 });
 
 test('cancelling stops the script and every process it started', async t => {
@@ -88,7 +93,7 @@ test('a script that keeps starting programs is fully force-stopped', async t => 
     f.env.cancel();
     await rejection;
     assert.throws(() => process.kill(-pid, 0), {code: 'ESRCH'});
-    assert.ok(!f.logs.some(line => line.includes('STOP_FAILED')));
+    assert.ok(!f.logs.some(line => line.includes('could not be stopped')));
 });
 
 test('a failed script does not wait for a program it left running', async t => {

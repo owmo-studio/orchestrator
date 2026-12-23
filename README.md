@@ -10,6 +10,30 @@ The collection of workflows in this repository are being developed in service of
 
 https://www.owmo.studio/
 
+## Production and testing
+
+The plain commands are for production. Add `:test` to all of them for a test:
+
+|                  | Production                                                 | Testing                     |
+| ---------------- | ---------------------------------------------------------- | --------------------------- |
+| Start the server | `npm run server`, see [the server guide](server/README.md) | `npm run server:test`       |
+| Start a worker   | `npm run worker`                                           | `npm run worker:test`       |
+| Submit a job     | `npm run submit`                                           | `npm run submit:test`       |
+| See the jobs     | `npm run jobs`                                             | `npm run jobs:test`         |
+| Files go to      | `OUTPUT_ROOT_PATH` in `.env`                               | `out/` in this repo         |
+| Jobs             | Saved in a database, with daily backups                    | Gone when the server stops  |
+| Port and web UI  | 7233, http://localhost:8080                                | 7234, http://localhost:8234 |
+
+A worker shows which one it's for when it starts, and in its terminal tab. Submitting a job shows it before you confirm.
+
+To set up a machine for production, copy [`.env.example`](.env.example) to `.env` and fill it in. Without it, the production commands stop with an error. The test commands need no settings.
+
+| Setting            | Meaning                                                                                          |
+| ------------------ | ------------------------------------------------------------------------------------------------ |
+| `TEMPORAL_ADDRESS` | The production server, such as `my-server.local:7233`. Required                                  |
+| `OUTPUT_ROOT_PATH` | The folder that jobs are written to, such as `/Volumes/Renders`. Required for workers            |
+| `SCRIPT_TOOLS`     | Programs that scripts need, separated by commas. `ffmpeg` if left out. Empty means nothing extra |
+
 ## Workers
 
 One command runs every kind of work. It uses the `default` profile unless you name another:
@@ -45,13 +69,7 @@ It checks that this machine can do the work. If anything is wrong, it lists ever
 | The tools that scripts use are installed                                   | Script  |
 | No other worker, and no open job, uses a different version of Orchestrator | All     |
 
-Production workers read these from the repo's `.env`:
-
-| Setting            | Meaning                                                                                          |
-| ------------------ | ------------------------------------------------------------------------------------------------ |
-| `TEMPORAL_ADDRESS` | The production server, such as `my-server.local:7233`. Required                                  |
-| `OUTPUT_ROOT_PATH` | The folder that jobs are written to, such as `/Volumes/Renders`. Required                        |
-| `SCRIPT_TOOLS`     | Programs that scripts need, separated by commas. `ffmpeg` if left out. Empty means nothing extra |
+A production worker also warns you when its code has uncommitted changes or isn't on the `main` branch. It still starts.
 
 ### When a drive disconnects
 
@@ -62,6 +80,21 @@ Production workers read these from the repo's `.env`:
 - If a job writes to a drive that a machine can't see, only that job waits, and shows why. It's tried again at least once a minute. Other jobs carry on.
 
 `npm run jobs -- workers` lists every worker with its state, what it's running and when it was last seen. One that crashed is shown as lost contact for about an hour, or until a worker starts on that machine again.
+
+### What a worker shows
+
+One line for each thing that happens to a job, such as:
+
+```
+10:52:01  blue study: capture 0a1b frame 57 started
+10:53:01  blue study: capture 0a1b frame 57 after 1m 0s: Sample 500/2000 (25%)
+10:53:33  blue study: capture 0a1b frame 57 done in 1m 32s
+10:53:40  blue study: script encode.sh for 0a1b failed after 2s, run 1 of 3: Script exited with code 1
+```
+
+- What artwork and scripts print shows once a minute, and only the latest line.
+- An error that artwork reports without failing the frame, such as a missing image, shows straight away. Each one shows once, up to three per frame.
+- None of this is sent to Temporal. It only keeps the error of a failed task, cut to 2,000 characters, which `npm run jobs` shows too.
 
 ### Stopping a worker
 
@@ -76,7 +109,7 @@ After a crash, or after losing contact with the server, a task waits up to 5 min
 
 ## Jobs
 
-`npm run submit` asks for everything a job needs and adds it to the queue. `npm run jobs` shows and changes jobs. The start of a job's ID is enough.
+`npm run submit` asks for everything a job needs. It then shows the whole job before you confirm. It needs only a running server, and the job waits there until a worker takes it. `npm run jobs` shows and changes jobs. The start of a job's ID is enough.
 
 | Command                                | What it does                                                       |
 | -------------------------------------- | ------------------------------------------------------------------ |
@@ -90,7 +123,7 @@ After a crash, or after losing contact with the server, a task waits up to 5 min
 | `npm run jobs -- priority <job> high`  | Changes the priority to `high`, `normal` or `low`                  |
 | `npm run jobs -- workers`              | Lists every worker, what it's doing and what it's waiting for      |
 
-Use `npm run jobs.prod` for the production server. For plain data in scripts, use `npm run -s jobs -- list --json`.
+For plain data in scripts, use `npm run -s jobs -- list --json`.
 
 ### Job files
 
@@ -149,17 +182,6 @@ Up to 10 tasks of each type (`capture`, `captureHeavy`, `script`) are handed to 
 ### Upgrading
 
 Finish or cancel every job, including those that need attention, then stop every worker and update every machine. A worker refuses to start while a job or another worker uses a different version, and names it.
-
-## Temporal server
-
-|                 | Testing                            | Production                                                 |
-| --------------- | ---------------------------------- | ---------------------------------------------------------- |
-| Start it        | `npm run temporal`                 | `npm run server`, see [the server guide](server/README.md) |
-| Jobs            | In memory, gone when it stops      | Saved in a database, with daily backups                    |
-| Port and web UI | 7234, http://localhost:8234        | 7233, http://localhost:8080                                |
-| Used by         | `npm run worker`, `npm run submit` | `npm run worker.prod`, `npm run submit.prod`               |
-
-The production commands connect to `TEMPORAL_ADDRESS` in `.env`, such as `localhost:7233`. They stop with an error if it isn't set. Workers also need [`OUTPUT_ROOT_PATH`](#before-a-worker-starts).
 
 ## Checks
 

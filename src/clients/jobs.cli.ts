@@ -1,7 +1,9 @@
 import {confirm} from '@inquirer/prompts';
 import * as dotenv from 'dotenv';
 import {parseArgs} from 'util';
+import {getEnvironment} from '../common/environment';
 import {getTemporalAddress} from '../common/temporalAddress';
+import {splitLines} from '../common/text';
 import {MAX_SUSPENDED} from '../constants';
 import {Orchestrator} from '../jobs/orchestrator';
 import {PRIORITIES, TASK_STATES, type JobDetails, type JobSummary, type Priority, type Task, type TaskState, type WorkerStatus} from '../jobs/types';
@@ -23,7 +25,7 @@ const USAGE = `Usage: npm run jobs -- <command>
 
 The start of a job's ID is enough. Task states: ${TASK_STATES.join(', ')}.
 --json prints plain data instead of text. --yes skips the question before skip and cancel.
-Use "npm run jobs.prod" for the production server.`;
+These are the jobs on the production server. Use "npm run jobs:test" for the test server.`;
 
 async function run() {
     const {values: options, positionals} = parseArgs({
@@ -50,11 +52,11 @@ async function run() {
     try {
         if (command === 'list') {
             const jobs = await orchestrator.listJobs({finished: options.all});
-            return print(jobs, jobs.length > 0 ? formatJobs(jobs) : 'There are no open jobs.');
+            return print(jobs, jobs.length > 0 ? formatJobs(jobs) : `There are no open jobs on the ${getEnvironment()} server.`);
         }
         if (command === 'workers') {
             const workers = await orchestrator.listWorkers();
-            return print(workers, workers.length > 0 ? formatWorkers(workers) : 'No workers are running.');
+            return print(workers, workers.length > 0 ? formatWorkers(workers) : `No workers are running on the ${getEnvironment()} server.`);
         }
         const id = await orchestrator.findJobId(jobArgument);
         if (command === 'view') {
@@ -161,11 +163,11 @@ function formatJobs(jobs: Array<JobSummary>): string {
 
 // The first line says what failed, and the last usually why.
 function formatError(error: string | null): string {
-    const lines = (error ?? '').split('\n').filter(line => line.trim() !== '');
+    const lines = splitLines(error ?? '');
     const [first = '', last = ''] = [lines[0], lines.length > 1 ? lines.at(-1) : ''];
     return [first, last]
         .filter(Boolean)
-        .map(line => line.trim().slice(0, 120))
+        .map(line => line.slice(0, 120))
         .join(' … ');
 }
 

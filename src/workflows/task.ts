@@ -23,7 +23,7 @@ import {
     TASK_QUEUE_SETUP,
     WORKER_STOPPED,
 } from '../constants';
-import type {RenderFrame, ScriptExec} from '../interfaces';
+import type {RenderFrame, ScriptExec, TaskOrigin} from '../interfaces';
 import {taskEnded, taskFailed, type TaskEnded} from '../jobs/messages';
 import {getMachineFromIdentity} from '../common/identity';
 import type {JobFile, TaskFailure, TaskResult} from '../jobs/types';
@@ -36,6 +36,7 @@ export type Work = {kind: 'setup'; params: {path: string; jobFile?: JobFile}} | 
 
 export interface TaskInput {
     jobId: string;
+    jobName: string;
     id: string;
     start: number;
     // Workers take lower numbers first.
@@ -47,7 +48,7 @@ export interface TaskInput {
 
 // Runs one task of a job. It is separate from the job, so the job can start afresh while long tasks run.
 export async function task(input: TaskInput): Promise<void> {
-    const {jobId, id, start, priorityKey, work} = input;
+    const {jobId, jobName, id, start, priorityKey, work} = input;
     const job = getExternalWorkflowHandle(jobId);
     // A job that is gone has nobody to tell.
     const end = (ending: TaskEnded) => CancellationScope.nonCancellable(() => job.signal(taskEnded, ending)).catch(() => {});
@@ -58,7 +59,7 @@ export async function task(input: TaskInput): Promise<void> {
         // Machines that hand a task back many times would otherwise fill its history.
         if (isHistoryLong()) await continueAsNew<typeof task>({...input, runs});
         try {
-            const result = await run(work, priorityKey);
+            const result = await run(work, priorityKey, {jobName, run: runs + 1});
             await end({id, start, runs: runs + 1, outcome: 'finished', result});
             return;
         } catch (err) {
@@ -92,7 +93,7 @@ export async function task(input: TaskInput): Promise<void> {
     }
 }
 
-async function run(work: Work, priorityKey: number): Promise<TaskResult> {
+async function run(work: Work, priorityKey: number, origin: TaskOrigin): Promise<TaskResult> {
     const options: ActivityOptions = {
         startToCloseTimeout: SCRIPT_TIMEOUT,
         heartbeatTimeout: HEARTBEAT_TIMEOUT,
@@ -110,17 +111,17 @@ async function run(work: Work, priorityKey: number): Promise<TaskResult> {
             startToCloseTimeout: '1 minute',
             heartbeatTimeout: undefined,
         });
-        result = await makeOutputDirectory(work.params);
+        result = await makeOutputDirectory(work.params, origin);
     } else if (work.kind === 'script') {
         const {executeScript} = proxyActivities<typeof activities>({...options, taskQueue: JOB_TASK_QUEUES.script});
-        result = await executeScript(work.params);
+        result = await executeScript(work.params, origin);
     } else {
         const {snapshotCanvasArchiveDownloads} = proxyActivities<typeof activities>({
             ...options,
             taskQueue: JOB_TASK_QUEUES[work.params.captureType],
             startToCloseTimeout: CAPTURE_TIMEOUT,
         });
-        result = await snapshotCanvasArchiveDownloads(work.params);
+        result = await snapshotCanvasArchiveDownloads(work.params, origin);
     }
     const {machine, startedAt, finishedAt} = result;
     return {machine, startedAt, finishedAt};

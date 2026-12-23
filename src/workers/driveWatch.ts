@@ -1,5 +1,6 @@
 import {ApplicationFailure} from '@temporalio/common';
 import {DriveNotAnswering, getDrive, isMounted} from '../common/drives';
+import {withTime} from '../common/logging';
 import {DRIVE_MISSING} from '../constants';
 
 const CHECK_INTERVAL_MS = 2000;
@@ -90,8 +91,8 @@ export class DriveWatch {
     #setMissing(isMissing: boolean): void {
         if (isMissing === this.#isMissing) return;
         this.#isMissing = isMissing;
-        if (isMissing) return console.warn(`Waiting for drive ${this.#drive}. This worker takes no new work until it's connected.`);
-        console.log(`Drive ${this.#drive} is back. Taking work again.`);
+        if (isMissing) return console.warn(withTime(`Waiting for drive ${this.#drive}. This worker takes no new work until it's connected.`));
+        console.log(withTime(`Drive ${this.#drive} is back. Taking work again.`));
         this.#resume();
     }
 

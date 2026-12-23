@@ -1,8 +1,17 @@
 import {TEST_TEMPORAL_ADDRESS} from '../constants';
+import {getEnvironment} from './environment';
 
-// Only the production commands may reach the production server.
+// This machine isn't set up for production yet. The message says what to do.
+export class MissingSettingError extends Error {}
+
+export function findTemporalAddress(env: NodeJS.ProcessEnv = process.env): string | undefined {
+    return getEnvironment(env) === 'test' ? TEST_TEMPORAL_ADDRESS : env.TEMPORAL_ADDRESS || undefined;
+}
+
 export function getTemporalAddress(env: NodeJS.ProcessEnv = process.env): string {
-    if (env.NODE_ENV !== 'production') return TEST_TEMPORAL_ADDRESS;
-    if (!env.TEMPORAL_ADDRESS) throw new Error('Set TEMPORAL_ADDRESS in .env to the production server, such as localhost:7233');
-    return env.TEMPORAL_ADDRESS;
+    const address = findTemporalAddress(env);
+    if (address) return address;
+    throw new MissingSettingError(
+        'Set TEMPORAL_ADDRESS in .env to the production server, such as localhost:7233. To test instead, use the command that ends in ":test"',
+    );
 }

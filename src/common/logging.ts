@@ -1,29 +1,9 @@
 import fs from 'fs';
 import path from 'path';
-import {Context} from '@temporalio/activity';
 
-interface Params {
-    context: Context;
-    type: 'info' | 'warn' | 'error';
-    label: string;
-    status: string;
-    message?: string;
-    data?: object;
-}
-
-export function logActivity(params: Params): void {
-    const {context, type, label, status, message, data} = params;
-
-    let log = `${label}::${status} ${message ?? ''}`;
-    if (data) log += `\n\n${JSON.stringify(data, null, 4)}\n\n`;
-
-    if (type === 'info') {
-        context.log.info(log);
-    } else if (type === 'warn') {
-        context.log.warn(log);
-    } else if (type === 'error') {
-        context.log.error(log);
-    }
+// Such as "10:52:33  blue study: capture a frame 57 done in 32s".
+export function withTime(text: string): string {
+    return `${new Date().toLocaleTimeString('en-GB')}  ${text}`;
 }
 
 interface ProcessLogParams {
@@ -54,19 +34,10 @@ export function ignoreClosedTerminal(): void {
     for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
 }
 
-export function createTerminalAutoClear(params: {workerLabel: string; intervalMs?: number}): (() => void) | null {
-    if (!process.stdout.isTTY) return null;
-
-    const intervalMs = params.intervalMs ?? 15 * 60 * 1000;
-    const intervalId = setInterval(() => {
-        process.stdout.write('\x1b[2J\x1b[3J\x1b[H');
-        const timestamp = new Date().toISOString();
-        console.log(`[${timestamp}] ${params.workerLabel} terminal auto-cleared`);
-        logProcessEvent({
-            event: 'terminal.auto_cleared',
-            data: {workerLabel: params.workerLabel, intervalMs},
-        });
-    }, intervalMs);
-
-    return () => clearInterval(intervalId);
+// Names the terminal's tab until this process ends.
+export function setTerminalTitle(title: string): void {
+    if (!process.stdout.isTTY) return;
+    const write = (text: string) => process.stdout.write(`\x1b]0;${text}\x07`);
+    write(title);
+    process.once('exit', () => write(''));
 }

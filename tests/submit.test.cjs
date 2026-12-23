@@ -22,6 +22,12 @@ test('submit says when it cannot reach the server, and exits as failed', () => {
     assert.match(stderr, /Could not reach the Temporal server at localhost:1/);
 });
 
+test('submit says what to do on a machine that is not set up for production', () => {
+    const {status, stderr} = submit([], {TEMPORAL_ADDRESS: ''});
+    assert.equal(status, 1);
+    assert.match(stderr, /^Set TEMPORAL_ADDRESS in \.env [^\n]+ use the command that ends in ":test"\n$/);
+});
+
 test('submit lists every mistake in a job file before it connects', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'owmo-submit-test-'));
     after(() => fs.rmSync(root, {recursive: true, force: true}));

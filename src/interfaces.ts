@@ -45,7 +45,15 @@ export interface ScriptConfig {
     };
 }
 
+// What a worker shows about a task, besides the work itself.
+export interface TaskOrigin {
+    jobName: string;
+    // From 1.
+    run: number;
+}
+
 export interface ScriptExec {
+    // What it runs for, such as "seed frame 57". Empty when that is the whole job.
     label: string;
     script: Script;
     execPath: string;

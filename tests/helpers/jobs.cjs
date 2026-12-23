@@ -15,6 +15,9 @@ function script(name) {
     return {path: scriptPath};
 }
 
+// What a worker shows about a task that is run on its own.
+const ORIGIN = {jobName: 'test', run: 1};
+
 const frames = (count, first = 1) => ({frames: `${first}-${first + count - 1}`, fps: 24, padding: 4, perSeedDirectory: false});
 
 // A job definition with everything filled in. Override what a test is about.
@@ -33,4 +36,4 @@ function defineJob(overrides = {}) {
     };
 }
 
-module.exports = {defineJob, frames, OUTPUT_PATH, script};
+module.exports = {defineJob, frames, ORIGIN, OUTPUT_PATH, script};

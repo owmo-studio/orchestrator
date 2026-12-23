@@ -5,10 +5,11 @@ import * as dotenv from 'dotenv';
 import {parseArgs} from 'util';
 import {Chrome} from '../capture/chrome';
 import {executeScript, findClosedWorkflows, findOrphanedTasks, listOpenJobs, makeOutputDirectory, snapshotCanvasArchiveDownloads} from '../activities';
+import {getEnvironment} from '../common/environment';
 import {delay} from '../common/helpers';
-import {createTerminalAutoClear, ignoreClosedTerminal, logProcessEvent} from '../common/logging';
+import {ignoreClosedTerminal, logProcessEvent, setTerminalTitle} from '../common/logging';
 import {getOutputRoot} from '../common/outputRoot';
-import {getTemporalAddress} from '../common/temporalAddress';
+import {findTemporalAddress, getTemporalAddress} from '../common/temporalAddress';
 import {
     JOB_TASK_QUEUES,
     MAX_CACHED_WORKFLOWS,
@@ -24,6 +25,7 @@ import {ensureQueue} from '../jobs/lookup';
 import type {WorkerReport} from '../jobs/types';
 import {DriveWatch} from './driveWatch';
 import {keepAwake} from './keepAwake';
+import {installLogger} from './logger';
 import {forgetCrashedWorkers, startPresence} from './presence';
 import {DEFAULT_PROFILE, loadProfile} from './profiles';
 import {listRunningTasks, setServer, stopRunningTasks} from './runningTasks';
@@ -31,6 +33,7 @@ import {createServer} from './server';
 import {handleEarlyStopSignals, handleStopSignals, leave} from './shutdown';
 import {createTuner} from './slots';
 import {checkChrome, checkOutputRoot, checkScriptTools, checkVersions} from './startupChecks';
+import {describeWorker, getWorkerTitle, readCodeState} from './summary';
 import {WorkerRun} from './workerRun';
 
 dotenv.config({quiet: true});
@@ -52,6 +55,7 @@ const FAILURE_STOP_TIMEOUT_MS = 20 * 1000;
 
 async function run(): Promise<void> {
     ignoreClosedTerminal();
+    installLogger();
     const {values: args} = parseArgs({
         options: {
             profile: {type: 'string', default: DEFAULT_PROFILE},
@@ -60,8 +64,14 @@ async function run(): Promise<void> {
     const profile = loadProfile(args.profile);
     const jobTypes = (Object.keys(JOB_ACTIVITIES) as Array<JobType>).filter(jobType => profile[jobType] > 0);
 
-    logProcessEvent({event: 'worker.started', data: {args, profile}});
-    console.log(`Worker profile "${args.profile}": ${jobTypes.map(jobType => `${jobType} ${profile[jobType]}`).join(', ')}`);
+    const environment = getEnvironment();
+    const outputRoot = getOutputRoot();
+
+    logProcessEvent({event: 'worker.started', data: {args, environment, profile}});
+    const title = getWorkerTitle(environment, args.profile);
+    const summary = describeWorker({title, environment, profile, server: findTemporalAddress(), outputRoot, code: await readCodeState()});
+    setTerminalTitle(title);
+    console.log(`${summary}\n`);
 
     // Also clears up after a worker that crashed on this machine.
     const run = await WorkerRun.start();
@@ -69,7 +79,6 @@ async function run(): Promise<void> {
         await Chrome.closeAll();
         run.remove();
     });
-    const outputRoot = getOutputRoot();
     const connecting = connect();
     const problems = await Promise.all([
         checkOutputRoot(outputRoot),
@@ -88,7 +97,6 @@ async function run(): Promise<void> {
     }
 
     const {client, connection} = await connecting;
-    const stopAutoClear = createTerminalAutoClear({workerLabel: `worker ${args.profile}`});
     setServer(createServer(client, connection));
     await ensureQueue(client, {replaceOtherVersion: true});
     const drives = DriveWatch.current;
@@ -142,14 +150,15 @@ async function run(): Promise<void> {
 
     const stopTakingWork = () => {
         isStopping = true;
-        stopAutoClear?.();
         for (const worker of workers) if (worker.getState() === 'RUNNING') worker.shutdown();
     };
     handleStopSignals({stopTakingWork});
     earlyStop.remove();
 
     try {
-        await Promise.all(workers.map(worker => worker.run()));
+        const running = Promise.all(workers.map(worker => worker.run()));
+        console.log('Ready for work.');
+        await running;
     } catch (err) {
         // Leave no Chrome or script behind when one of the workers fails.
         stopTakingWork();

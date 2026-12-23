@@ -1,6 +1,10 @@
 // Stops the real worker in the ways a person can, and starts it on machines that aren't ready.
 const assert = require('node:assert/strict');
+const {spawnSync} = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
 const {after, before, test} = require('node:test');
+const {defineJob} = require('./helpers/jobs.cjs');
 const {startServer} = require('./helpers/server.cjs');
 const {isRunning, until} = require('./helpers/until.cjs');
 const {START_TIMEOUT_MS, workerLab} = require('./helpers/worker.cjs');
@@ -36,7 +40,7 @@ test('a stop command hands the work back, and another worker takes it straight a
     const job = await f.submit();
     await until(() => f.read('started').length === 1, START_TIMEOUT_MS);
     const second = await f.startWorker();
-    await until(() => /RUNNING/.test(second.output()), START_TIMEOUT_MS);
+    await until(() => second.output().includes('Ready for work.'), START_TIMEOUT_MS);
     const stoppedAt = Date.now();
     first.worker.kill('SIGTERM');
     assert.equal((await first.exited).code, 0, first.output());
@@ -159,4 +163,30 @@ test('workers are listed with their work, and leave the list when they stop or c
     await job.cancel();
     next.worker.kill('SIGTERM');
     await next.exited;
+});
+
+test('a worker says whether it is for production or a test, and hides what Temporal logs as it starts and stops', async t => {
+    const f = workerLab(t, server);
+    const {worker, exited, output} = await f.startWorker();
+    await until(() => output().includes('Ready for work.'), START_TIMEOUT_MS);
+    worker.kill('SIGINT');
+    assert.equal((await exited).code, 0, output());
+    assert.match(output(), /^Production worker: Scripts\n {2}Server {3}\S+:\d+\n {2}Output {3}\/.+\n {2}Runs {5}4 scripts at a time\n {2}Version {2}\d/);
+    assert.doesNotMatch(output(), /Worker state changed|webpack|not polling/);
+});
+
+test('submit shows the whole job with its environment, and needs only a server', async t => {
+    const f = workerLab(t, server);
+    const file = path.join(f.root, 'blue.json');
+    fs.writeFileSync(file, JSON.stringify({format: 1, ...defineJob({name: 'blue', outputPath: path.join(f.root, 'blue')})}));
+    const submit = spawnSync(process.execPath, ['--require', 'ts-node/register', 'src/clients/submit.cli.ts', '--file', file, '--yes'], {
+        cwd: path.join(__dirname, '..'),
+        env: {...process.env, NODE_ENV: 'production', TEMPORAL_ADDRESS: server.address},
+        encoding: 'utf8',
+        timeout: START_TIMEOUT_MS,
+    });
+    assert.equal(submit.status, 0, submit.stderr);
+    const id = /Submitted "blue" to production - (\S+)/.exec(submit.stdout)?.[1];
+    t.after(() => f.orchestrator.cancel(id));
+    assert.ok(submit.stdout.includes(`  Environment  Production, ${server.address}\n  Name         blue\n`), submit.stdout);
 });

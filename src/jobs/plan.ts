@@ -1,4 +1,5 @@
 import {parseFrameRanges} from '../common/frameRanges';
+import {shorten} from '../common/text';
 import {MAX_SUSPENDED, POOL_SIZE} from '../constants';
 import type {Frame, FrameRange, Script} from '../interfaces';
 import type {FrameCounts, JobDefinition, Pool, SequenceSummary, Task, TaskFailure, TaskFilter, TaskKind, TaskPage, TaskResult, TaskState} from './types';
@@ -6,9 +7,6 @@ import type {FrameCounts, JobDefinition, Pool, SequenceSummary, Task, TaskFailur
 // Older finished tasks keep their state, but not their times and machine.
 const MAX_TASK_RECORDS = 5000;
 const RECORDS_REMOVED_AT_ONCE = 500;
-const MAX_ERROR_LENGTH = 2000;
-// Enough to say what failed. The rest goes to the end of the output, which usually holds the cause.
-const ERROR_START_LENGTH = 200;
 export const DEFAULT_TASK_PAGE_SIZE = 500;
 
 type Phase = 'pre' | 'post';
@@ -533,11 +531,6 @@ export class JobPlan {
         counts.done += sequence.done;
         counts.skipped += sequence.nextFrame - open.length - sequence.done;
     }
-}
-
-function shorten(message: string): string {
-    if (message.length <= MAX_ERROR_LENGTH) return message;
-    return `${message.slice(0, ERROR_START_LENGTH)}\n…\n${message.slice(ERROR_START_LENGTH - MAX_ERROR_LENGTH)}`;
 }
 
 function expandRanges(ranges: Array<FrameRange>): Array<Frame> {
