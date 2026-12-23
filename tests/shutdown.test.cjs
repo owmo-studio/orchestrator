@@ -15,7 +15,7 @@ const {keepAwake} = require('./src/workers/keepAwake');
 const ms = Number(process.argv[1]);
 keepAwake();
 handleStopSignals({stopTakingWork: () => console.log('no new work')});
-new MockActivityEnvironment().run(() => runTask('capture seed frame 7', signal => new Promise((resolve, reject) => {
+new MockActivityEnvironment().run(() => runTask({jobName: 'test', run: 1, label: 'capture seed frame 7'}, signal => new Promise((resolve, reject) => {
     signal.addEventListener('abort', () => reject(signal.reason));
     setTimeout(resolve, ms);
 }))).then(() => console.log('task finished'), err => console.log('task handed back: ' + err.type)).then(() => process.exit(0));

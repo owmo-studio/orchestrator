@@ -81,6 +81,21 @@ A production worker also warns you when its code has uncommitted changes or isn'
 
 `npm run jobs -- workers` lists every worker with its state, what it's running and when it was last seen. One that crashed is shown as lost contact for about an hour, or until a worker starts on that machine again.
 
+### What a worker shows
+
+One line for each thing that happens to a job, such as:
+
+```
+10:52:01  blue study: capture 0a1b frame 57 started
+10:53:01  blue study: capture 0a1b frame 57 after 1m 0s: Sample 500/2000 (25%)
+10:53:33  blue study: capture 0a1b frame 57 done in 1m 32s
+10:53:40  blue study: script encode.sh for 0a1b failed after 2s, run 1 of 3: Script exited with code 1
+```
+
+- What artwork and scripts print shows once a minute, and only the latest line.
+- An error that artwork reports without failing the frame, such as a missing image, shows straight away. Each one shows once, up to three per frame.
+- None of this is sent to Temporal. It only keeps the error of a failed task, cut to 2,000 characters, which `npm run jobs` shows too.
+
 ### Stopping a worker
 
 | Action                        | Result                                                      |
@@ -94,7 +109,7 @@ After a crash, or after losing contact with the server, a task waits up to 5 min
 
 ## Jobs
 
-`npm run submit` asks for everything a job needs. It then shows the whole job, and warns you if no running worker can do the work, before you confirm. `npm run jobs` shows and changes jobs. The start of a job's ID is enough.
+`npm run submit` asks for everything a job needs. It then shows the whole job before you confirm. It needs only a running server, and the job waits there until a worker takes it. `npm run jobs` shows and changes jobs. The start of a job's ID is enough.
 
 | Command                                | What it does                                                       |
 | -------------------------------------- | ------------------------------------------------------------------ |

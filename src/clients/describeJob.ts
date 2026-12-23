@@ -1,11 +1,10 @@
 import type {Environment} from '../common/environment';
-import {capitalize, formatFields} from '../common/fields';
-import type {JobType, Script} from '../interfaces';
+import {capitalize, formatFields} from '../common/text';
+import type {Script} from '../interfaces';
 import {JobPlan} from '../jobs/plan';
 import type {JobDefinition} from '../jobs/types';
 
 const MAX_SEEDS_SHOWN = 5;
-const JOB_TYPE_NAMES: Record<JobType, string> = {capture: 'captures', captureHeavy: 'heavy captures', script: 'scripts'};
 
 // Everything a job is about to do, to check before it's submitted.
 export function describeJob(job: JobDefinition, environment: Environment, address: string): string {
@@ -24,13 +23,6 @@ export function describeJob(job: JobDefinition, environment: Environment, addres
         ['Scripts', scripts.length > 0 ? scripts.join('\n') : 'None'],
         ['Output', `${outputPath}${sequence?.perSeedDirectory ? '\nEach seed in its own folder' : ''}`],
     ]);
-}
-
-// Why a job would wait after it's submitted, if it would.
-export function describeMissingWorkers(missing: Array<JobType>, environment: Environment): string | undefined {
-    if (missing.length === 0) return undefined;
-    const work = missing.map(jobType => JOB_TYPE_NAMES[jobType]).join(' or ');
-    return `No ${environment} worker that takes ${work} is running, so this job will wait until one starts.`;
 }
 
 function describeFrames(job: JobDefinition): string {

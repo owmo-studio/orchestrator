@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const {mock, test} = require('node:test');
+const {test} = require('node:test');
 const {VERSION} = require('../src/common/version');
 const {WorkerLogger} = require('../src/workers/logger');
 const {describeWorker, getWorkerTitle, parseCodeState} = require('../src/workers/summary');
@@ -47,18 +47,23 @@ test('reads the branch and changes from git', () => {
     assert.deepEqual(parseCodeState('## HEAD (no branch)\n'), {branch: undefined, isChanged: false});
 });
 
-test("hides Temporal's routine messages, and keeps its warnings and everything tasks log", () => {
-    const print = mock.fn();
-    const logger = new WorkerLogger('INFO', print);
+test("hides Temporal's routine messages, and shows its warnings on one line and its errors in full", t => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    const printError = t.mock.fn();
+    const logger = new WorkerLogger(printError);
     logger.info('Worker state changed', {sdkComponent: 'worker'});
     logger.warn('No workflows registered, not polling for workflow tasks', {sdkComponent: 'worker'});
-    assert.equal(print.mock.callCount(), 0);
-    logger.info('a.png::done', {sdkComponent: 'activity'});
-    logger.warn('Activity failed', {sdkComponent: 'worker'});
-    logger.error('Worker failed', {sdkComponent: 'worker'});
-    logger.info('No labels');
+    // The task has shown this already.
+    logger.warn('Activity failed', {activityType: 'executeScript', error: new Error('exit 1')});
+    assert.equal(warn.mock.callCount() + printError.mock.callCount(), 0);
+
+    logger.warn('Activity failed', {activityType: 'listOpenJobs', taskToken: 'long', error: new Error('no answer')});
+    logger.warn('A job ended without telling the queue', {jobId: 'a', error: 'Error: gone'});
+    logger.warn('Something else', {taskToken: 'long'});
     assert.deepEqual(
-        print.mock.calls.map(({arguments: [entry]}) => entry.message),
-        ['a.png::done', 'Activity failed', 'Worker failed', 'No labels'],
+        warn.mock.calls.map(({arguments: [line]}) => line.replace(/^\d\d:\d\d:\d\d {2}/, '')),
+        ['Warning: Activity failed: no answer', 'Warning: A job ended without telling the queue: Error: gone', 'Warning: Something else'],
     );
+    logger.error('Worker failed', {error: new Error('broken')});
+    assert.equal(printError.mock.calls[0].arguments[0].message, 'Worker failed');
 });

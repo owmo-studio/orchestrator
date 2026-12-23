@@ -1,19 +1,19 @@
 import * as activity from '@temporalio/activity';
-import type {Protocol} from 'puppeteer';
+import type {ConsoleMessage, Protocol} from 'puppeteer';
 import fs from 'fs';
 import path from 'path';
 import {MAX_RENDER_DURATION_MS} from '../constants';
 import {callDrive} from '../common/drives';
 import {assertDirectoryWritable, composeEngineConfigURL, createZipArchive} from '../common/helpers';
-import {logActivity} from '../common/logging';
 import {assertCompletePng} from '../common/png';
 import {Chrome} from '../capture/chrome';
 import {startEveryDownload} from '../capture/downloads';
 import {publishFile} from '../capture/publish';
-import {RenderFrame} from '../interfaces';
+import type {RenderFrame, TaskOrigin} from '../interfaces';
 import type {TaskResult} from '../jobs/types';
 import {DriveWatch} from '../workers/driveWatch';
 import {confirmWanted, runTask, type RunningTask} from '../workers/runningTasks';
+import type {TaskLog} from '../workers/taskLog';
 import {WorkerRun} from '../workers/workerRun';
 
 interface Output {
@@ -21,8 +21,6 @@ interface Output {
     screenshot: string;
     archive: string;
 }
-
-type Log = (type: 'info' | 'warn' | 'error', status: string, message?: string, data?: object) => void;
 
 const HEARTBEAT_INTERVAL_MS = 5000;
 // Chrome usually takes milliseconds, but a busy machine can take much longer.
@@ -71,29 +69,26 @@ function pad(num: number) {
     return num < 10 ? '0' + num : num;
 }
 
-export async function snapshotCanvasArchiveDownloads(params: RenderFrame): Promise<Output & TaskResult> {
+export async function snapshotCanvasArchiveDownloads(params: RenderFrame, origin: TaskOrigin): Promise<Output & TaskResult> {
     const frame = params.frame.isPadded ? ` frame ${params.frame.index}` : '';
-    return runTask(`capture ${params.seed}${frame}`, (signal, task) => capture(params, signal, task));
+    return runTask({...origin, label: `capture ${params.seed}${frame}`}, (signal, task) => capture(params, signal, task));
 }
 
 async function capture(params: RenderFrame, signal: AbortSignal, task: RunningTask): Promise<Output> {
     const context = activity.Context.current();
-    const log: Log = (type, status, message, data) => logActivity({context, type, label: 'snapshotCanvasArchiveDownloads', status, message, data});
-    log('info', 'INVOKED', undefined, params);
 
     const sendHeartbeat = () => context.heartbeat({waitingFor: task.waitingFor});
     const heartbeat = setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS);
     const onWaiting = (missing: string | null) => {
         task.waitingFor = missing;
         sendHeartbeat();
-        if (missing) log('warn', 'WAITING', `The render is complete. Keeping it on this machine until ${missing} is back.`);
-        else log('info', 'RESUMED', 'The output folder is back.');
+        task.log.write(missing ? `is rendered, and stays on this machine until ${missing} is back` : 'can be saved now, because its folder is back');
     };
     let directory: string | undefined;
     try {
         await DriveWatch.current.guard(params.outputRootPath, signal, () => callDrive(() => assertDirectoryWritable(params.outputRootPath)));
         directory = WorkerRun.current.makeCaptureDirectory();
-        const {timeToRender, png, zip} = await render(params, directory, signal, log);
+        const {timeToRender, png, zip} = await render(params, directory, signal, task.log);
 
         // Chrome has closed by now, and the time spent here doesn't count towards the render limit.
         const frameSuffix = params.frame.isPadded ? `.${String(params.frame.index).padStart(params.frame.padding, '0')}` : '';
@@ -104,19 +99,22 @@ async function capture(params: RenderFrame, signal: AbortSignal, task: RunningTa
         const screenshot = basename + '.png';
         await publishFile(png, screenshot, options);
 
-        const result = {timeToRender, screenshot, archive};
-        log('info', 'COMPLETED', undefined, result);
-        return result;
+        return {timeToRender, screenshot, archive};
     } catch (err) {
-        const error = signal.aborted ? signal.reason : err;
-        const isStopped = signal.aborted || error instanceof activity.CancelledFailure;
-        const status = isStopped ? 'TERMINATED' : error instanceof RendererCancelled ? 'RENDERER_CANCELLED' : 'ERROR';
-        log(isStopped ? 'warn' : 'error', status, String(error), error instanceof Error ? {stack: error.stack} : undefined);
-        throw error;
+        throw signal.aborted ? signal.reason : err;
     } finally {
         clearInterval(heartbeat);
         if (directory) fs.rmSync(directory, {recursive: true, force: true});
     }
+}
+
+function showConsole(message: ConsoleMessage, log: TaskLog): void {
+    if (message.type() !== 'error') return log.progress(message.text());
+    const {url = ''} = message.location();
+    // Chrome asks for this by itself, and most artwork has none.
+    if (url.endsWith('/favicon.ico')) return;
+    // Chrome doesn't say which file is missing.
+    log.problem(message.text().startsWith('Failed to load resource') ? `${message.text()} ${url}` : message.text());
 }
 
 interface Rendered {
@@ -127,7 +125,7 @@ interface Rendered {
 }
 
 // Renders in a new Chrome and leaves the finished files in the folder.
-async function render(params: RenderFrame, directory: string, signal: AbortSignal, log: Log): Promise<Rendered> {
+async function render(params: RenderFrame, directory: string, signal: AbortSignal, log: TaskLog): Promise<Rendered> {
     const url = composeEngineConfigURL(params.url, {
         seed: params.seed,
         renderMethod: 'offline',
@@ -225,7 +223,7 @@ async function render(params: RenderFrame, directory: string, signal: AbortSigna
         );
         await wait('install render listener', () => page.evaluateOnNewDocument(listenForRenderStatus));
         await wait('install download starter', () => page.evaluateOnNewDocument(startEveryDownload));
-        page.on('console', message => log('info', 'CONSOLE', message.text()));
+        page.on('console', message => showConsole(message, log));
         await wait('setCacheEnabled', () => page.setCacheEnabled(false));
         await wait('setViewport', () => page.setViewport({width: params.width, height: params.height, deviceScaleFactor: 1}));
         await wait('goto', () => page.goto(url, {timeout: 0, waitUntil: 'domcontentloaded'}));
@@ -287,10 +285,10 @@ async function render(params: RenderFrame, directory: string, signal: AbortSigna
         clearTimeout(announcementTimer);
         signal.removeEventListener('abort', onAbort);
         try {
-            if ((await chrome?.close()) === 'force-stopped') log('warn', 'CHROME_FORCE_STOPPED', 'Chrome did not close within 5 seconds.');
+            await chrome?.close();
         } catch (err) {
             // The frame is what counts, so trouble closing Chrome doesn't fail it.
-            log('warn', 'CLEANUP_FAILED', `close Chrome: ${String(err)}`);
+            log.write(`could not close Chrome: ${String(err)}`);
         }
     }
 }

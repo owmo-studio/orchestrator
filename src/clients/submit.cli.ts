@@ -15,7 +15,7 @@ import {checkJob, findFrameProblems, findScriptProblems, findSeedProblems, findU
 import {MAX_PADDING, MAX_SEEDS, MAX_SEQUENCES} from '../constants';
 import {Orchestrator} from '../jobs/orchestrator';
 import type {JobDefinition, Priority} from '../jobs/types';
-import {describeJob, describeMissingWorkers} from './describeJob';
+import {describeJob} from './describeJob';
 
 dotenv.config({quiet: true});
 
@@ -42,12 +42,10 @@ async function run() {
     try {
         const id = uuidv4();
         const definition = fromFile ?? (await askForJob(id));
-        const warnings = [
-            hasJob(definition.outputPath) && 'This output folder already has a job. Files with the same name will be replaced.',
-            describeMissingWorkers(await orchestrator.findMissingJobTypes(definition), environment),
-        ].filter(warning => typeof warning === 'string');
         console.log(`\n${describeJob(definition, environment, address)}\n`);
-        for (const warning of warnings) console.log(`${styleText('yellow', warning)}\n`);
+        if (hasJob(definition.outputPath)) {
+            console.log(`${styleText('yellow', 'This output folder already has a job. Files with the same name will be replaced.')}\n`);
+        }
         if (!options.yes && !(await confirm({message: `Submit to ${environment}?`}))) return console.log('Nothing was submitted.');
         await orchestrator.submit(definition, id);
         console.log(`\nSubmitted "${definition.name}" to ${environment} - ${id}\n`);

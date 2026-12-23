@@ -3,6 +3,7 @@ import * as dotenv from 'dotenv';
 import {parseArgs} from 'util';
 import {getEnvironment} from '../common/environment';
 import {getTemporalAddress} from '../common/temporalAddress';
+import {splitLines} from '../common/text';
 import {MAX_SUSPENDED} from '../constants';
 import {Orchestrator} from '../jobs/orchestrator';
 import {PRIORITIES, TASK_STATES, type JobDetails, type JobSummary, type Priority, type Task, type TaskState, type WorkerStatus} from '../jobs/types';
@@ -162,11 +163,11 @@ function formatJobs(jobs: Array<JobSummary>): string {
 
 // The first line says what failed, and the last usually why.
 function formatError(error: string | null): string {
-    const lines = (error ?? '').split('\n').filter(line => line.trim() !== '');
+    const lines = splitLines(error ?? '');
     const [first = '', last = ''] = [lines[0], lines.length > 1 ? lines.at(-1) : ''];
     return [first, last]
         .filter(Boolean)
-        .map(line => line.trim().slice(0, 120))
+        .map(line => line.slice(0, 120))
         .join(' … ');
 }
 

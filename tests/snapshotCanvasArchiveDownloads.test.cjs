@@ -14,6 +14,7 @@ const {WorkerRun} = require('../src/workers/workerRun');
 const {snapshotCanvasArchiveDownloads} = require('../src/activities/snapshotCanvasArchiveDownloads');
 
 const {describeRunningTasks} = require('../src/workers/runningTasks');
+const {ORIGIN} = require('./helpers/jobs.cjs');
 const {makePng} = require('./helpers/png.cjs');
 
 // Copies use the real disk, which takes a moment that mocked timers don't show.
@@ -122,19 +123,22 @@ function fixture(t, onNavigate = () => {}) {
         return 'closed';
     });
     const start = overrides =>
-        snapshotCanvasArchiveDownloads({
-            url: main.window.origin,
-            seed: 'seed',
-            uuid: 'test',
-            captureType: 'capture',
-            width: 640,
-            height: 480,
-            devicePixelRatio: 1,
-            frame: {index: 2, fps: 24, padding: 3, isPadded: true},
-            timeout: 10000,
-            outputRootPath,
-            ...overrides,
-        });
+        snapshotCanvasArchiveDownloads(
+            {
+                url: main.window.origin,
+                seed: 'seed',
+                uuid: 'test',
+                captureType: 'capture',
+                width: 640,
+                height: 480,
+                devicePixelRatio: 1,
+                frame: {index: 2, fps: 24, padding: 3, isPadded: true},
+                timeout: 10000,
+                outputRootPath,
+                ...overrides,
+            },
+            ORIGIN,
+        );
     const tick = async ms => {
         t.mock.timers.tick(ms);
         await flush();
@@ -176,6 +180,28 @@ test('an immediate done captures the retained final canvas once, with no archive
     assert.equal(f.state.config.fitMode, 'exact');
     assert.equal(f.state.config.keepCanvasOnDestroy, true);
     f.assertCleanup();
+});
+
+test("what the artwork reports as an error is shown, and Chrome's request for a site icon is not", async t => {
+    const lines = [];
+    t.mock.method(console, 'log', line => lines.push(line));
+    const f = fixture(t);
+    const result = f.start();
+    await f.untilLoaded();
+    const print = (type, text, url) => f.page.emit('console', {type: () => type, text: () => text, location: () => ({url})});
+    print('log', 'Sample 1/2000');
+    print('error', 'Failed to load resource: 404', 'https://art.test/favicon.ico');
+    print('error', 'Failed to load resource: 404', 'https://art.test/missing.png');
+    print('error', 'texture is too large', 'https://art.test/app.js');
+    f.main.post(done);
+    await f.tick(0);
+    await f.tick(100);
+    await result;
+    assert.deepEqual(
+        lines.filter(line => line.includes('reported')).map(line => line.split('reported an error: ')[1]),
+        ['Failed to load resource: 404 https://art.test/missing.png', 'texture is too large'],
+    );
+    assert.ok(!lines.some(line => line.includes('Sample')));
 });
 
 test('done waits for CDP completion and archives each file under its output name', async t => {

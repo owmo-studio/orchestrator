@@ -11,9 +11,14 @@
 
 - A worker shows whether it's for production or a test when it starts, with its server, output folder and what it runs. The terminal's tab shows it too, and it comes back each time the screen is cleared.
 - A production worker warns you when its code has uncommitted changes or isn't on the `main` branch.
-- `npm run submit` shows every setting of the job, and where it's going, before you confirm. It warns you if no running worker can do the work.
+- `npm run submit` shows every setting of the job, and where it's going, before you confirm.
 - `.env.example` lists the settings that production needs.
-- Temporal's routine messages no longer fill the worker's screen. Its warnings and errors still show.
+- A worker's screen shows only what happens to its jobs, one line at a time: what started, how long it took, and why it failed. What artwork and scripts print shows once a minute at most. Temporal's own messages are gone, except its warnings and errors.
+
+### Fixes
+
+- Errors are cut to 2,000 characters before they're sent to Temporal, which limits how much a job can hold. One from artwork could be any length, such as a whole shader.
+- `npm run jobs` shows errors with ffmpeg's progress output on one line, instead of breaking up the table.
 
 ## 0.11.1 — 2026-12-22
 

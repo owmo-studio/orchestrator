@@ -1,7 +1,7 @@
 import {execFile} from 'child_process';
 import {styleText} from 'util';
 import type {Environment} from '../common/environment';
-import {capitalize, formatFields} from '../common/fields';
+import {capitalize, formatFields} from '../common/text';
 import {VERSION} from '../common/version';
 import type {JobType} from '../interfaces';
 import type {Profile} from './profiles';

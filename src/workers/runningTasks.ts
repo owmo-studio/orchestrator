@@ -1,8 +1,12 @@
 import {ApplicationFailure, CancelledFailure, Context, type Info} from '@temporalio/activity';
 import {pause} from '../common/helpers';
+import {withTime} from '../common/logging';
 import {getMachineName} from '../common/machine';
+import {shorten} from '../common/text';
 import {WORKER_STOPPED} from '../constants';
+import type {TaskOrigin} from '../interfaces';
 import type {TaskResult} from '../jobs/types';
+import {TaskLog} from './taskLog';
 
 const SERVER_CHECK_INTERVAL_MS = 5000;
 
@@ -12,6 +16,13 @@ export interface RunningTask {
     label: string;
     // What it can't go on without, such as a drive.
     waitingFor: string | null;
+    log: TaskLog;
+}
+
+interface TaskOptions extends TaskOrigin {
+    label: string;
+    // Too quick and too common to show, unless it fails.
+    isMinor?: boolean;
 }
 
 // Both must fail quickly when the server can't be reached.
@@ -68,7 +79,7 @@ async function askServer<T>(task: RunningTask, signal: AbortSignal, question: ()
             task.waitingFor = null;
             return answer;
         } catch {
-            if (!task.waitingFor) console.warn(`Can't reach the Temporal server. Keeping the result of ${task.label} until it answers.`);
+            if (!task.waitingFor) console.warn(withTime(`Can't reach the Temporal server. Keeping the result of ${task.label} until it answers.`));
             task.waitingFor = 'the server';
             Context.current().heartbeat();
             await pause(SERVER_CHECK_INTERVAL_MS, signal);
@@ -78,19 +89,41 @@ async function askServer<T>(task: RunningTask, signal: AbortSignal, question: ()
 
 // Runs an activity's work with a signal that covers both Temporal cancelling it and this worker being stopped.
 // The result also says where and when it ran.
-export async function runTask<T extends object | void>(label: string, work: (signal: AbortSignal, task: RunningTask) => Promise<T>): Promise<T & TaskResult> {
+export async function runTask<T extends object | void>(
+    {label, isMinor = false, ...origin}: TaskOptions,
+    work: (signal: AbortSignal, task: RunningTask) => Promise<T>,
+): Promise<T & TaskResult> {
     const context = Context.current();
     const signal = AbortSignal.any([context.cancellationSignal, stopNow.signal]);
     signal.throwIfAborted();
-    const task: RunningTask = {workflowId: context.info.workflowExecution?.workflowId ?? '', label, waitingFor: null};
+    const log = new TaskLog(label, origin);
+    const task: RunningTask = {workflowId: context.info.workflowExecution?.workflowId ?? '', label, waitingFor: null, log};
     running.add(task);
     const startedAt = Date.now();
+    if (!isMinor) log.started();
     try {
         const result = await work(signal, task);
-        return {...result, machine: getMachineName(), startedAt, finishedAt: Date.now()};
+        const finishedAt = Date.now();
+        if (!isMinor) log.finished();
+        return {...result, machine: getMachineName(), startedAt, finishedAt};
+    } catch (err) {
+        shortenError(err);
+        log.failed(err, signal.aborted);
+        throw err;
     } finally {
+        log.close();
         task.waitingFor = null;
         await waitForServer(task, signal);
         running.delete(task);
     }
+}
+
+// Its stack starts with the same message.
+function shortenError(err: unknown): void {
+    if (!(err instanceof Error)) return;
+    const {message, stack} = err;
+    const short = shorten(message);
+    if (short === message) return;
+    err.message = short;
+    err.stack = stack?.replace(message, () => short);
 }

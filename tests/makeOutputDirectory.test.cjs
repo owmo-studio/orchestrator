@@ -5,11 +5,12 @@ const path = require('node:path');
 const {after, test} = require('node:test');
 const {MockActivityEnvironment} = require('@temporalio/testing');
 const {makeOutputDirectory} = require('../src/activities/makeOutputDirectory');
+const {ORIGIN} = require('./helpers/jobs.cjs');
 const {defineJob} = require('./helpers/jobs.cjs');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'owmo-folder-test-'));
 after(() => fs.rmSync(root, {recursive: true, force: true}));
-const make = params => new MockActivityEnvironment().run(makeOutputDirectory, params);
+const make = params => new MockActivityEnvironment().run(makeOutputDirectory, params, ORIGIN);
 
 test('the folder is created with its job file, and can be made again', async () => {
     const directory = path.join(root, 'job');

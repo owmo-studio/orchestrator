@@ -1,29 +1,9 @@
 import fs from 'fs';
 import path from 'path';
-import {Context} from '@temporalio/activity';
 
-interface Params {
-    context: Context;
-    type: 'info' | 'warn' | 'error';
-    label: string;
-    status: string;
-    message?: string;
-    data?: object;
-}
-
-export function logActivity(params: Params): void {
-    const {context, type, label, status, message, data} = params;
-
-    let log = `${label}::${status} ${message ?? ''}`;
-    if (data) log += `\n\n${JSON.stringify(data, null, 4)}\n\n`;
-
-    if (type === 'info') {
-        context.log.info(log);
-    } else if (type === 'warn') {
-        context.log.warn(log);
-    } else if (type === 'error') {
-        context.log.error(log);
-    }
+// Such as "10:52:33  blue study: capture a frame 57 done in 32s".
+export function withTime(text: string): string {
+    return `${new Date().toLocaleTimeString('en-GB')}  ${text}`;
 }
 
 interface ProcessLogParams {
@@ -61,8 +41,7 @@ export function createTerminalAutoClear(params: {workerLabel: string; summary: s
     const intervalMs = params.intervalMs ?? 15 * 60 * 1000;
     const intervalId = setInterval(() => {
         process.stdout.write('\x1b[2J\x1b[3J\x1b[H');
-        const timestamp = new Date().toISOString();
-        console.log(`${params.summary}\n\n[${timestamp}] terminal auto-cleared`);
+        console.log(`${params.summary}\n\n${withTime('Cleared the screen.')}`);
         logProcessEvent({
             event: 'terminal.auto_cleared',
             data: {workerLabel: params.workerLabel, intervalMs},

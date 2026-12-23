@@ -146,7 +146,7 @@ function look(target: string): {stats?: fs.Stats; error?: string} {
     }
 }
 
-export function listScripts(scripts: ScriptConfig | undefined): Array<Script> {
+function listScripts(scripts: ScriptConfig | undefined): Array<Script> {
     return Object.values(scripts ?? {}).flatMap(event => [...(event?.pre ?? []), ...(event?.post ?? [])]);
 }
 

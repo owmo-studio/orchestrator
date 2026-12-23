@@ -13,6 +13,7 @@ const {Chrome} = require('../src/capture/chrome');
 const {assertCompletePng} = require('../src/common/png');
 const {listProcesses} = require('../src/common/processGroup');
 const {findChromeGroups, WorkerRun} = require('../src/workers/workerRun');
+const {ORIGIN} = require('./helpers/jobs.cjs');
 const {until} = require('./helpers/until.cjs');
 
 const artwork = `<!doctype html><canvas></canvas><script>
@@ -72,19 +73,23 @@ function fixture(t) {
         onStarted = resolve;
     });
     const start = (status, {query = '', ...overrides} = {}) =>
-        env.run(snapshotCanvasArchiveDownloads, {
-            url: `http://127.0.0.1:${server.address().port}/?status=${status}${query}`,
-            seed: 'seed',
-            uuid: 'test',
-            captureType: 'capture',
-            width: 64,
-            height: 48,
-            devicePixelRatio: 1,
-            frame: {index: 0, fps: 1, padding: 0, isPadded: false},
-            timeout: 60000,
-            outputRootPath,
-            ...overrides,
-        });
+        env.run(
+            snapshotCanvasArchiveDownloads,
+            {
+                url: `http://127.0.0.1:${server.address().port}/?status=${status}${query}`,
+                seed: 'seed',
+                uuid: 'test',
+                captureType: 'capture',
+                width: 64,
+                height: 48,
+                devicePixelRatio: 1,
+                frame: {index: 0, fps: 1, padding: 0, isPadded: false},
+                timeout: 60000,
+                outputRootPath,
+                ...overrides,
+            },
+            ORIGIN,
+        );
     async function assertNothingLeft(files) {
         assert.deepEqual(fs.readdirSync(outputRootPath), files);
         assert.deepEqual(await findChrome(), []);

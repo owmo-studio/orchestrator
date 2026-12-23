@@ -147,6 +147,7 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
                 args: [
                     {
                         jobId: workflowId,
+                        jobName: definition.name,
                         id: ready.id,
                         start: ready.start,
                         priorityKey: PRIORITY_KEYS[priority],
@@ -319,10 +320,16 @@ function endedOutside(how: string): TaskFailure {
     return {message: `This task was ${how} outside the Orchestrator`, machine: null, failedAt: Date.now()};
 }
 
+// What a script runs for, from the arguments it gets.
+function describeScope([event, , seed, , , , , , frame]: Array<string>): string {
+    if (event === 'work') return '';
+    return event === 'frame' && frame ? `${seed} frame ${frame}` : seed;
+}
+
 function describeWork(definition: JobDefinition, jobId: string, {kind, directory, script, scriptArgs, seed, frame, isJobTask}: ReadyTask): Work {
     if (kind === 'setup') return {kind, params: {path: directory, ...(isJobTask && {jobFile: {format: JOB_FILE_FORMAT, ...definition}})}};
     if (kind === 'script') {
-        return {kind, params: {label: `EventScript::${scriptArgs![0]}-${scriptArgs![1]}`, script: script!, execPath: directory, args: scriptArgs}};
+        return {kind, params: {label: describeScope(scriptArgs!), script: script!, execPath: directory, args: scriptArgs}};
     }
     const {captureType, width, height, frameTimeLimitMinutes, renderer, sequence} = definition;
     return {

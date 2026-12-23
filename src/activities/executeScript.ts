@@ -3,31 +3,27 @@ import * as path from 'path';
 import * as activity from '@temporalio/activity';
 import {callDrive} from '../common/drives';
 import {assertDirectoryWritable, delay} from '../common/helpers';
-import {logActivity} from '../common/logging';
 import {stopProcessTree} from '../common/processGroup';
-import {ScriptExec} from '../interfaces';
+import {MAX_ERROR_LENGTH} from '../common/text';
+import type {ScriptExec, TaskOrigin} from '../interfaces';
 import type {TaskResult} from '../jobs/types';
 import {DriveWatch} from '../workers/driveWatch';
 import {runTask} from '../workers/runningTasks';
+import type {TaskLog} from '../workers/taskLog';
 import {WorkerRun} from '../workers/workerRun';
 import {spawn} from 'child_process';
 
 const HEARTBEAT_INTERVAL_MS = 2000;
-// The end of the error output usually holds the cause, and Temporal limits how much a failure can carry.
-const MAX_ERROR_OUTPUT_LENGTH = 10_000;
 // How long to wait for the last output of a script that failed.
 const LAST_OUTPUT_TIMEOUT_MS = 1000;
 
-export async function executeScript(params: ScriptExec): Promise<TaskResult> {
-    return runTask(`script ${path.basename(params.script.path)}`, signal => DriveWatch.current.guard(params.execPath, signal, () => run(params, signal)));
+export async function executeScript(params: ScriptExec, origin: TaskOrigin): Promise<TaskResult> {
+    const label = `script ${path.basename(params.script.path)}${params.label && ` for ${params.label}`}`;
+    return runTask({...origin, label}, (signal, {log}) => DriveWatch.current.guard(params.execPath, signal, () => run(params, signal, log)));
 }
 
-async function run(params: ScriptExec, signal: AbortSignal): Promise<void> {
+async function run(params: ScriptExec, signal: AbortSignal, log: TaskLog): Promise<void> {
     const context = activity.Context.current();
-    const log = (type: 'info' | 'warn' | 'error', status: string, message?: string, data?: object) =>
-        logActivity({context, type, label: 'executeScript', status, message, data});
-
-    log('info', 'INVOKED', params.label, params);
 
     await callDrive(() => validate(params));
     signal.throwIfAborted();
@@ -40,11 +36,12 @@ async function run(params: ScriptExec, signal: AbortSignal): Promise<void> {
         env: {...process.env, ...WorkerRun.current.scriptEnvironment},
     });
 
+    // The end usually holds the cause.
     let errorOutput = '';
-    script.stdout.setEncoding('utf8').on('data', (data: string) => log('info', 'CONSOLE', data));
+    script.stdout.setEncoding('utf8').on('data', (data: string) => log.progress(data));
     script.stderr.setEncoding('utf8').on('data', (data: string) => {
-        errorOutput = (errorOutput + data).slice(-MAX_ERROR_OUTPUT_LENGTH);
-        log('warn', 'CONSOLE_ERROR', data);
+        errorOutput = (errorOutput + data).slice(-MAX_ERROR_LENGTH);
+        log.progress(data);
     });
 
     const {pid} = script;
@@ -53,10 +50,9 @@ async function run(params: ScriptExec, signal: AbortSignal): Promise<void> {
     async function stopScript() {
         if (!pid) return;
         try {
-            const stopped = await stopProcessTree(pid);
-            if (stopped !== 'already-stopped') log('info', 'STOPPED', stopped);
+            await stopProcessTree(pid);
         } catch (err) {
-            log('error', 'STOP_FAILED', String(err));
+            log.write(`could not be stopped fully: ${String(err)}`);
         }
     }
 
@@ -89,18 +85,13 @@ async function run(params: ScriptExec, signal: AbortSignal): Promise<void> {
             });
         });
     } catch (err) {
-        if (signal.aborted) {
-            log('warn', 'TERMINATION_DETECTED', `${String(signal.reason)}. Stopping the script and everything it started.`);
-            await stopScript();
-        }
+        if (signal.aborted) await stopScript();
         throw err;
     } finally {
         untrack();
         clearInterval(heartbeat);
         signal.removeEventListener('abort', onAbort);
     }
-
-    log('info', 'COMPLETED');
 }
 
 async function validate({script, execPath}: ScriptExec): Promise<void> {

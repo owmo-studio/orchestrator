@@ -4,6 +4,7 @@ const {setImmediate: flush} = require('node:timers/promises');
 const {CancelledFailure} = require('@temporalio/activity');
 const {MockActivityEnvironment} = require('@temporalio/testing');
 const {confirmWanted, describeRunningTasks, runTask, setServer} = require('../src/workers/runningTasks');
+const {ORIGIN} = require('./helpers/jobs.cjs');
 
 function fixture(t) {
     t.mock.timers.enable({apis: ['setTimeout']});
@@ -18,7 +19,7 @@ function fixture(t) {
     const env = new MockActivityEnvironment();
     env.on('heartbeat', () => state.heartbeats++);
     const start = work => {
-        const result = env.run(() => runTask('capture seed', work));
+        const result = env.run(() => runTask({...ORIGIN, label: 'capture seed'}, work));
         const settle = () => (state.settled = true);
         result.then(settle, settle);
         return result;

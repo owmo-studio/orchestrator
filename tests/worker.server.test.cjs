@@ -175,7 +175,7 @@ test('a worker says whether it is for production or a test, and hides what Tempo
     assert.doesNotMatch(output(), /Worker state changed|webpack|not polling/);
 });
 
-test('submit shows the whole job with its environment, and warns that no worker can run it', async t => {
+test('submit shows the whole job with its environment, and needs only a server', async t => {
     const f = workerLab(t, server);
     const file = path.join(f.root, 'blue.json');
     fs.writeFileSync(file, JSON.stringify({format: 1, ...defineJob({name: 'blue', outputPath: path.join(f.root, 'blue')})}));
@@ -189,5 +189,4 @@ test('submit shows the whole job with its environment, and warns that no worker 
     const id = /Submitted "blue" to production - (\S+)/.exec(submit.stdout)?.[1];
     t.after(() => f.orchestrator.cancel(id));
     assert.ok(submit.stdout.includes(`  Environment  Production, ${server.address}\n  Name         blue\n`), submit.stdout);
-    assert.match(submit.stdout, /No production worker that takes captures is running, so this job will wait until one starts\./);
 });
