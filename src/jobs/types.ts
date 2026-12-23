@@ -1,5 +1,5 @@
 // Plain data that describes jobs. The terminal commands use it now, and a UI can use the same shapes.
-import type {CaptureType, ScriptConfig} from '../interfaces';
+import type {CaptureType, JobType, ScriptConfig} from '../interfaces';
 
 export const PRIORITIES = ['high', 'normal', 'low'] as const;
 export type Priority = (typeof PRIORITIES)[number];
@@ -69,6 +69,8 @@ export interface Task {
     // For a suspended task, when its last run failed.
     finishedAt: string | null;
     outputPath: string | null;
+    // What a running task can't go on without, such as a drive that its machine can't see.
+    waitingFor: string | null;
 }
 
 export interface FrameCounts {
@@ -130,6 +132,41 @@ export interface TaskPage {
     tasks: Array<Task>;
     // How many tasks match the filter, before `offset` and `limit`.
     total: number;
+}
+
+// waiting-for-drive: takes no new tasks until the drive returns. stopping: finishes its tasks and takes no more.
+// lost-contact: crashed, asleep, or can't reach the server.
+export type WorkerState = 'ready' | 'waiting-for-drive' | 'stopping' | 'lost-contact';
+
+export interface WorkerTask {
+    jobId: string;
+    taskId: string;
+    label: string;
+    waitingFor: string | null;
+}
+
+// What a worker says about itself every few seconds.
+export interface WorkerReport {
+    state: WorkerState;
+    // The missing drive.
+    waitingFor: string | null;
+    running: Array<WorkerTask>;
+}
+
+export interface WorkerInfo {
+    id: string;
+    // A machine can run several workers.
+    machine: string;
+    pid: number;
+    profile: string;
+    // How many tasks of each type it runs at once.
+    limits: Record<JobType, number>;
+    version: string;
+    startedAt: string;
+}
+
+export interface WorkerStatus extends WorkerInfo, WorkerReport {
+    lastSeenAt: string;
 }
 
 // What a finished run reports about itself.

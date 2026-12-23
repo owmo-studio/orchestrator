@@ -1,56 +1,18 @@
-// Starts the real worker command against a temporary Temporal server, and stops it in the ways a person can.
+// Stops the real worker in the ways a person can, and starts it on machines that aren't ready.
 const assert = require('node:assert/strict');
-const {spawn} = require('node:child_process');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
 const {after, before, test} = require('node:test');
-const {Orchestrator} = require('../src/jobs/orchestrator');
-const {defineJob} = require('./helpers/jobs.cjs');
 const {startServer} = require('./helpers/server.cjs');
 const {isRunning, until} = require('./helpers/until.cjs');
+const {START_TIMEOUT_MS, workerLab} = require('./helpers/worker.cjs');
 
-const START_TIMEOUT_MS = 60_000;
 let server;
 before(async () => {
     server = await startServer();
 });
 after(() => server?.teardown());
 
-function fixture(t) {
-    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'owmo-worker-server-test-')));
-    const workers = [];
-    t.after(() => {
-        for (const worker of workers) if (worker.exitCode === null) worker.kill('SIGKILL');
-        fs.rmSync(root, {recursive: true, force: true});
-    });
-    const scriptPath = path.join(root, 'script.sh');
-    fs.writeFileSync(scriptPath, `cd "$1"\necho $$ >> started\nuntil [ -f finish ]; do sleep 0.1; done\necho done >> finished\n`);
-    const read = name => (fs.existsSync(path.join(root, name)) ? fs.readFileSync(path.join(root, name), 'utf8').trim().split('\n') : []);
-
-    async function startWorker() {
-        const worker = spawn(process.execPath, ['--require', 'ts-node/register', 'src/workers/worker.ts', '--profile', 'Scripts'], {
-            cwd: path.join(__dirname, '..'),
-            env: {...process.env, NODE_ENV: 'production', TEMPORAL_ADDRESS: server.address, TMPDIR: root},
-            stdio: ['ignore', 'pipe', 'pipe'],
-        });
-        workers.push(worker);
-        let output = '';
-        for (const stream of [worker.stdout, worker.stderr]) stream.setEncoding('utf8').on('data', data => (output += data));
-        const exited = new Promise(resolve => worker.once('exit', (code, signal) => resolve({code, signal, at: Date.now()})));
-        return {worker, exited, output: () => output};
-    }
-    const orchestrator = new Orchestrator(server.client);
-    // One frame that never runs, because this worker takes only scripts.
-    async function submit() {
-        const id = await orchestrator.submit(defineJob({outputPath: root, scripts: {work: {pre: [{path: scriptPath}]}}}));
-        return {cancel: () => orchestrator.cancel(id), view: () => orchestrator.getJob(id)};
-    }
-    return {root, read, startWorker, submit, finish: () => fs.writeFileSync(path.join(root, 'finish'), '')};
-}
-
 test('Ctrl+C once finishes the current work, then the worker exits promptly', async t => {
-    const f = fixture(t);
+    const f = workerLab(t, server);
     const {worker, exited, output} = await f.startWorker();
     const job = await f.submit();
     await until(() => f.read('started').length === 1, START_TIMEOUT_MS);
@@ -69,7 +31,7 @@ test('Ctrl+C once finishes the current work, then the worker exits promptly', as
 });
 
 test('a stop command hands the work back, and another worker takes it straight away', async t => {
-    const f = fixture(t);
+    const f = workerLab(t, server);
     const first = await f.startWorker();
     const job = await f.submit();
     await until(() => f.read('started').length === 1, START_TIMEOUT_MS);
@@ -90,7 +52,7 @@ test('a stop command hands the work back, and another worker takes it straight a
 });
 
 test('a cancelled job stops its script within seconds', async t => {
-    const f = fixture(t);
+    const f = workerLab(t, server);
     const {worker, exited} = await f.startWorker();
     const job = await f.submit();
     await until(() => f.read('started').length === 1, START_TIMEOUT_MS);
@@ -106,7 +68,7 @@ test('a cancelled job stops its script within seconds', async t => {
 });
 
 test('a worker refuses to start while a job from another version is open, and names it', async t => {
-    const f = fixture(t);
+    const f = workerLab(t, server);
     const {client} = server;
     const handle = await client.workflow.start('job', {
         workflowId: 'old-job',
@@ -119,5 +81,82 @@ test('a worker refuses to start while a job from another version is open, and na
     await until(async () => (await client.workflow.count(`WorkflowId = 'old-job'`)).count === 1);
     const {exited, output} = await f.startWorker();
     assert.equal((await exited).code, 1);
-    assert.match(output(), /these jobs from another version are still open:\n {2}left behind \(old-job\), from 0\.0\.1/);
+    assert.match(output(), /these jobs from another version are still open\.[^]*\n {4}left behind \(old-job\), from 0\.0\.1/);
+});
+
+test('a worker that finds several problems lists them all and takes no work', async t => {
+    const f = workerLab(t, server);
+    const job = await f.submit();
+    const {exited, output} = await f.startWorker({
+        OUTPUT_ROOT_PATH: '/Volumes/owmo-no-such-drive/art',
+        SCRIPT_TOOLS: 'bash,owmo-no-such-tool',
+    });
+    assert.equal((await exited).code, 1);
+    assert.match(output(), /This machine isn't ready/);
+    assert.match(output(), / - The output drive \/Volumes\/owmo-no-such-drive is not connected/);
+    assert.match(output(), / - owmo-no-such-tool isn't installed/);
+    assert.deepEqual(f.read('started'), []);
+    await job.cancel();
+});
+
+test('a worker that cannot reach the server says so along with its other problems', async t => {
+    const f = workerLab(t, server);
+    const {exited, output} = await f.startWorker({TEMPORAL_ADDRESS: '127.0.0.1:1', SCRIPT_TOOLS: 'owmo-no-such-tool'});
+    assert.equal((await exited).code, 1);
+    assert.match(output(), / - owmo-no-such-tool isn't installed/);
+    assert.match(output(), / - The Temporal server at 127\.0\.0\.1:1 can't be reached/);
+
+    const unset = await f.startWorker({TEMPORAL_ADDRESS: '', SCRIPT_TOOLS: 'owmo-no-such-tool'});
+    assert.equal((await unset.exited).code, 1);
+    assert.match(unset.output(), /isn't ready[^]* - owmo-no-such-tool isn't installed[^]* - Set TEMPORAL_ADDRESS in \.env/);
+});
+
+test('a worker refuses to start next to one of another version, and names the version', async t => {
+    const f = workerLab(t, server);
+    const {client} = server;
+    const worker = {id: 'worker/newer', machine: 'render-2', pid: 1, profile: 'default', limits: {}, version: '99.0.0', startedAt: new Date().toISOString()};
+    const handle = await client.workflow.start('workerPresence', {
+        workflowId: worker.id,
+        taskQueue: 'nobody',
+        args: [worker.id],
+        memo: {version: worker.version, worker},
+    });
+    t.after(() => handle.terminate().catch(() => {}));
+    await until(async () => (await f.orchestrator.listWorkers()).length === 1);
+    const {exited, output} = await f.startWorker();
+    assert.equal((await exited).code, 1);
+    assert.match(output(), /the workers on render-2 use 99\.0\.0\. Use 99\.0\.0 here/);
+    assert.doesNotMatch(output(), /still open/, 'the other worker itself is not a job');
+});
+
+test('workers are listed with their work, and leave the list when they stop or crash', async t => {
+    const f = workerLab(t, server);
+    const {worker, exited} = await f.startWorker();
+    const job = await f.submit();
+    const find = async pid => (await f.orchestrator.listWorkers()).find(entry => entry.pid === pid);
+    await until(async () => (await find(worker.pid))?.running.length === 1, START_TIMEOUT_MS);
+    const listed = await find(worker.pid);
+    assert.equal(listed.state, 'ready');
+    assert.equal(listed.profile, 'Scripts');
+    assert.equal(listed.limits.script, 4);
+    assert.ok(Date.now() - Date.parse(listed.lastSeenAt) < 10_000);
+    assert.deepEqual(listed.running, [{jobId: job.id, taskId: 'pre-1', label: 'script script.sh', waitingFor: null}]);
+
+    worker.kill('SIGINT');
+    await until(async () => (await find(worker.pid))?.state === 'stopping', 15_000);
+    f.finish();
+    assert.equal((await exited).code, 0);
+    await until(async () => !(await find(worker.pid)));
+
+    const crashing = await f.startWorker();
+    await until(async () => find(crashing.worker.pid), START_TIMEOUT_MS);
+    crashing.worker.kill('SIGKILL');
+    await crashing.exited;
+    assert.ok(await find(crashing.worker.pid), 'nobody has noticed yet');
+    const next = await f.startWorker();
+    await until(async () => find(next.worker.pid), START_TIMEOUT_MS);
+    await until(async () => !(await find(crashing.worker.pid)));
+    await job.cancel();
+    next.worker.kill('SIGTERM');
+    await next.exited;
 });

@@ -4,7 +4,7 @@ import {parseArgs} from 'util';
 import {getTemporalAddress} from '../common/temporalAddress';
 import {MAX_SUSPENDED} from '../constants';
 import {Orchestrator} from '../jobs/orchestrator';
-import {PRIORITIES, TASK_STATES, type JobDetails, type JobSummary, type Priority, type Task, type TaskState} from '../jobs/types';
+import {PRIORITIES, TASK_STATES, type JobDetails, type JobSummary, type Priority, type Task, type TaskState, type WorkerStatus} from '../jobs/types';
 
 dotenv.config({quiet: true});
 
@@ -19,6 +19,7 @@ const USAGE = `Usage: npm run jobs -- <command>
   pause <job>                     let running tasks finish, and start no more
   resume <job>
   priority <job> <${PRIORITIES.join('|')}>
+  workers                         every worker, with its drive, its work and when it was last seen
 
 The start of a job's ID is enough. Task states: ${TASK_STATES.join(', ')}.
 --json prints plain data instead of text. --yes skips the question before skip and cancel.
@@ -40,9 +41,9 @@ async function run() {
     });
     const [command = 'list', jobArgument, ...rest] = positionals;
     if (options.help) return console.log(USAGE);
-    if (!['list', 'view', 'tasks', 'retry', 'skip', 'cancel', 'pause', 'resume', 'priority'].includes(command))
+    if (!['list', 'workers', 'view', 'tasks', 'retry', 'skip', 'cancel', 'pause', 'resume', 'priority'].includes(command))
         throw new UsageError(`Unknown command "${command}"`);
-    if (command !== 'list' && !jobArgument) throw new UsageError(`"${command}" needs a job`);
+    if (!['list', 'workers'].includes(command) && !jobArgument) throw new UsageError(`"${command}" needs a job`);
 
     const print = (data: unknown, text: string) => console.log(options.json ? JSON.stringify(data, null, 2) : text);
     const orchestrator = await Orchestrator.connect(getTemporalAddress());
@@ -50,6 +51,10 @@ async function run() {
         if (command === 'list') {
             const jobs = await orchestrator.listJobs({finished: options.all});
             return print(jobs, jobs.length > 0 ? formatJobs(jobs) : 'There are no open jobs.');
+        }
+        if (command === 'workers') {
+            const workers = await orchestrator.listWorkers();
+            return print(workers, workers.length > 0 ? formatWorkers(workers) : 'No workers are running.');
         }
         const id = await orchestrator.findJobId(jobArgument);
         if (command === 'view') {
@@ -166,8 +171,31 @@ function formatError(error: string | null): string {
 
 function formatTasks(tasks: Array<Task>): string {
     if (tasks.length === 0) return '';
-    const rows = tasks.map(task => [task.id, task.label, task.state, `${task.runs}`, task.machine ?? '', formatError(task.error)]);
+    const rows = tasks.map(task => [
+        task.id,
+        task.label,
+        withWaiting(task.state, task.waitingFor),
+        `${task.runs}`,
+        task.machine ?? '',
+        formatError(task.error),
+    ]);
     return formatTable([['TASK', 'WORK', 'STATE', 'RUNS', 'MACHINE', 'LAST ERROR'], ...rows]);
+}
+
+function withWaiting(text: string, waitingFor: string | null): string {
+    return waitingFor ? `${text}, waiting for ${waitingFor}` : text;
+}
+
+function formatWorkers(workers: Array<WorkerStatus>): string {
+    const rows = workers.map(worker => [
+        worker.machine,
+        worker.profile,
+        worker.state === 'waiting-for-drive' ? `waiting for drive ${worker.waitingFor}` : worker.state.replace('-', ' '),
+        worker.version,
+        worker.running.map(({label, waitingFor}) => withWaiting(label, waitingFor)).join('; '),
+        formatTime(worker.lastSeenAt),
+    ]);
+    return formatTable([['MACHINE', 'PROFILE', 'STATE', 'VERSION', 'RUNNING', 'LAST SEEN'], ...rows]);
 }
 
 function formatJob(job: JobDetails): string {

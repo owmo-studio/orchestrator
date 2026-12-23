@@ -3,6 +3,7 @@ import fs from 'fs';
 import JSZip from 'jszip';
 import path from 'path';
 import seedrandom from 'seedrandom';
+import timers from 'timers/promises';
 
 export function isValidURL(url: string): boolean {
     const urlRegex = /^(http|https):\/\/[^ ]+$/;
@@ -74,12 +75,11 @@ export async function createZipArchive(filePaths: Array<string>, zipFilePath: st
     fs.writeFileSync(zipFilePath, content);
 }
 
-export function assertDirectoryWritable(dirPath: string): void {
-    if (!fs.existsSync(dirPath)) {
-        throw new Error(`Output path unavailable: ${dirPath} does not exist`);
-    }
-
-    const stats = fs.statSync(dirPath);
+export async function assertDirectoryWritable(dirPath: string): Promise<void> {
+    const stats = await fs.promises.stat(dirPath).catch((err: NodeJS.ErrnoException) => {
+        const reason = err.code === 'ENOENT' ? 'does not exist' : `can't be read (${err.message})`;
+        throw new Error(`Output path unavailable: ${dirPath} ${reason}`, {cause: err});
+    });
     if (!stats.isDirectory()) {
         throw new Error(`Output path unavailable: ${dirPath} is not a directory`);
     }
@@ -87,15 +87,11 @@ export function assertDirectoryWritable(dirPath: string): void {
     const probePath = path.join(dirPath, `.orchestrator-write-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`);
 
     try {
-        fs.writeFileSync(probePath, 'ok');
-        fs.unlinkSync(probePath);
+        await fs.promises.writeFile(probePath, 'ok');
+        await fs.promises.unlink(probePath);
     } catch (err) {
-        try {
-            if (fs.existsSync(probePath)) fs.unlinkSync(probePath);
-        } catch {
-            // Preserve the original write error if the probe cannot be removed.
-        }
-
+        // The write error is the one to report.
+        await fs.promises.rm(probePath, {force: true}).catch(() => {});
         const reason = err instanceof Error ? err.message : String(err);
         throw new Error(`Output path unavailable: ${dirPath} is not writable (${reason})`, {cause: err});
     }
@@ -117,4 +113,9 @@ export async function closeWithTimeout(operation: Promise<void>, label: string, 
 
 export function delay(time: number) {
     return new Promise(resolve => setTimeout(resolve, time));
+}
+
+// Ends early when the signal aborts. Unlike a race with `delay`, it leaves no timer that keeps the process open.
+export async function pause(time: number, signal: AbortSignal): Promise<void> {
+    await timers.setTimeout(time, undefined, {signal}).catch(() => {});
 }

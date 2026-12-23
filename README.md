@@ -34,6 +34,35 @@ Profiles are in [`worker.profiles.json`](worker.profiles.json). Each one sets ho
 - Each capture gets its own Chrome, which closes when the frame ends.
 - A Mac stays awake while a worker is running.
 
+### Before a worker starts
+
+It checks that this machine can do the work. If anything is wrong, it lists every problem and doesn't start:
+
+| Check                                                                      | Workers |
+| -------------------------------------------------------------------------- | ------- |
+| The output drive is connected and writable                                 | All     |
+| Chrome opens and uses the GPU, not software rendering                      | Capture |
+| The tools that scripts use are installed                                   | Script  |
+| No other worker, and no open job, uses a different version of Orchestrator | All     |
+
+Production workers read these from the repo's `.env`:
+
+| Setting            | Meaning                                                                                          |
+| ------------------ | ------------------------------------------------------------------------------------------------ |
+| `TEMPORAL_ADDRESS` | The production server, such as `my-server.local:7233`. Required                                  |
+| `OUTPUT_ROOT_PATH` | The folder that jobs are written to, such as `/Volumes/Renders`. Required                        |
+| `SCRIPT_TOOLS`     | Programs that scripts need, separated by commas. `ffmpeg` if left out. Empty means nothing extra |
+
+### When a drive disconnects
+
+- The machine takes no new tasks and shows "waiting for drive". It carries on by itself when the drive is back. Other machines aren't affected.
+- A finished frame stays on the machine's own disk until the drive is back, and is then copied over without rendering again. The wait has no limit, and doesn't count towards the frame's time limit or its three runs. Cancelling the job ends it.
+- A script or task that can't go on without the drive is handed back, and doesn't use up a run.
+- A drive that's connected but doesn't answer counts as missing too.
+- If a job writes to a drive that a machine can't see, only that job waits, and shows why. It's tried again at least once a minute. Other jobs carry on.
+
+`npm run jobs -- workers` lists every worker with its state, what it's running and when it was last seen. One that crashed is shown as lost contact for about an hour, or until a worker starts on that machine again.
+
 ### Stopping a worker
 
 | Action                        | Result                                                      |
@@ -59,6 +88,7 @@ After a crash, or after losing contact with the server, a task waits up to 5 min
 | `npm run jobs -- cancel <job>`         | Stops the job for good, and keeps the files it finished            |
 | `npm run jobs -- pause <job>`          | Finishes what has started and starts nothing more, until `resume`  |
 | `npm run jobs -- priority <job> high`  | Changes the priority to `high`, `normal` or `low`                  |
+| `npm run jobs -- workers`              | Lists every worker, what it's doing and what it's waiting for      |
 
 Use `npm run jobs.prod` for the production server. For plain data in scripts, use `npm run -s jobs -- list --json`.
 
@@ -118,7 +148,7 @@ Up to 10 tasks of each type (`capture`, `captureHeavy`, `script`) are handed to 
 
 ### Upgrading
 
-Finish or cancel every job, including those that need attention, then stop every worker and update every machine. A worker refuses to start while a job from another version is open, and names it.
+Finish or cancel every job, including those that need attention, then stop every worker and update every machine. A worker refuses to start while a job or another worker uses a different version, and names it.
 
 ## Temporal server
 
@@ -129,7 +159,7 @@ Finish or cancel every job, including those that need attention, then stop every
 | Port and web UI | 7234, http://localhost:8234        | 7233, http://localhost:8080                                |
 | Used by         | `npm run worker`, `npm run submit` | `npm run worker.prod`, `npm run submit.prod`               |
 
-The production commands connect to `TEMPORAL_ADDRESS` in `.env`, such as `localhost:7233`. They stop with an error if it isn't set.
+The production commands connect to `TEMPORAL_ADDRESS` in `.env`, such as `localhost:7233`. They stop with an error if it isn't set. Workers also need [`OUTPUT_ROOT_PATH`](#before-a-worker-starts).
 
 ## Checks
 

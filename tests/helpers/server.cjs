@@ -41,11 +41,11 @@ async function openLab(server, namespace, {run = async () => {}, workers = {capt
     // `log` has the frames and scripts in the order they started, and `fullLog` the folders too.
     const log = [];
     const fullLog = [];
-    const lab = {orchestrator, client: orchestrator.client, log, fullLog, folders: [], run, running: 0, mostRunning: 0};
+    const lab = {orchestrator, connection, client: orchestrator.client, log, fullLog, folders: [], run, running: 0, mostRunning: 0, waitingFor: null};
 
     async function fake(id, params) {
         const context = Context.current();
-        const heartbeat = setInterval(() => context.heartbeat(), 100);
+        const heartbeat = setInterval(() => context.heartbeat({waitingFor: lab.waitingFor}), 100);
         const startedAt = Date.now();
         fullLog.push(id);
         log.push(id);
@@ -80,14 +80,21 @@ async function openLab(server, namespace, {run = async () => {}, workers = {capt
                 maxCachedWorkflows: MAX_CACHED_WORKFLOWS,
                 maxConcurrentWorkflowTaskExecutions: MAX_WORKFLOW_TASKS,
                 workflowBundle: server.workflowBundle,
-                activities: {...activities, makeOutputDirectory: fakes.makeOutputDirectory},
+                activities,
             }),
+            await Worker.create({...common, taskQueue: 'setup', activities: fakes}),
         ];
         for (const [type, count] of Object.entries(workers)) {
             if (count > 0)
                 created.push(await Worker.create({...common, taskQueue: TASK_QUEUES[type], activities: fakes, maxConcurrentActivityTaskExecutions: count}));
         }
         active = created.map(worker => ({worker, done: worker.run()}));
+    };
+    // Leaves the frames and scripts running, but nobody moves their jobs along.
+    lab.stopMovingJobs = async () => {
+        const [{worker, done}] = active.splice(0, 1);
+        worker.shutdown();
+        await done;
     };
     lab.stopWorkers = async () => {
         for (const {worker} of active) if (worker.getState() === 'RUNNING') worker.shutdown();
@@ -141,5 +148,6 @@ function gate() {
 }
 
 const workerStopped = () => ApplicationFailure.create({type: 'WorkerStopped', message: 'stopped'});
+const driveMissing = () => ApplicationFailure.create({type: 'DriveMissing', message: 'not connected'});
 
-module.exports = {gate, openLab, startLabServer, startServer, waitFor, workerStopped};
+module.exports = {driveMissing, gate, openLab, startLabServer, startServer, waitFor, workerStopped};

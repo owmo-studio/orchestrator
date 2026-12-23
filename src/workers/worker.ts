@@ -1,19 +1,36 @@
+import './threads';
 import {Client} from '@temporalio/client';
 import {NativeConnection, Worker, WorkerOptions} from '@temporalio/worker';
 import * as dotenv from 'dotenv';
 import {parseArgs} from 'util';
+import {Chrome} from '../capture/chrome';
 import {executeScript, findClosedWorkflows, findOrphanedTasks, listOpenJobs, makeOutputDirectory, snapshotCanvasArchiveDownloads} from '../activities';
 import {delay} from '../common/helpers';
 import {createTerminalAutoClear, ignoreClosedTerminal, logProcessEvent} from '../common/logging';
+import {getOutputRoot} from '../common/outputRoot';
 import {getTemporalAddress} from '../common/temporalAddress';
-import {VERSION} from '../common/version';
-import {JOB_TASK_QUEUES, MAX_CACHED_WORKFLOWS, MAX_CORE_ACTIVITIES, MAX_WORKFLOW_TASKS, TASK_QUEUE_CORE} from '../constants';
+import {
+    JOB_TASK_QUEUES,
+    MAX_CACHED_WORKFLOWS,
+    MAX_CORE_ACTIVITIES,
+    MAX_SETUP_ACTIVITIES,
+    MAX_WORKFLOW_TASKS,
+    SHUTDOWN_GRACE_TIME,
+    TASK_QUEUE_CORE,
+    TASK_QUEUE_SETUP,
+} from '../constants';
 import type {JobType} from '../interfaces';
-import {ensureQueue, findJobsFromOtherVersions} from '../jobs/lookup';
+import {ensureQueue} from '../jobs/lookup';
+import type {WorkerReport} from '../jobs/types';
+import {DriveWatch} from './driveWatch';
 import {keepAwake} from './keepAwake';
+import {forgetCrashedWorkers, startPresence} from './presence';
 import {DEFAULT_PROFILE, loadProfile} from './profiles';
-import {listRunningTasks, setServerCheck, stopRunningTasks} from './runningTasks';
-import {handleStopSignals} from './shutdown';
+import {listRunningTasks, setServer, stopRunningTasks} from './runningTasks';
+import {createServer} from './server';
+import {handleEarlyStopSignals, handleStopSignals, leave} from './shutdown';
+import {createTuner} from './slots';
+import {checkChrome, checkOutputRoot, checkScriptTools, checkVersions} from './startupChecks';
 import {WorkerRun} from './workerRun';
 
 dotenv.config({quiet: true});
@@ -30,13 +47,10 @@ const HEARTBEAT_OPTIONS = {
     defaultHeartbeatThrottleInterval: '2s',
 } satisfies Partial<WorkerOptions>;
 
-// Longer than any task can take, so stopping a worker lets its current work finish.
-const SHUTDOWN_GRACE_TIME = '25 hours';
 // How long running work gets to stop if a worker fails.
 const FAILURE_STOP_TIMEOUT_MS = 20 * 1000;
-const SERVER_CHECK_TIMEOUT_MS = 5000;
 
-async function run() {
+async function run(): Promise<void> {
     ignoreClosedTerminal();
     const {values: args} = parseArgs({
         options: {
@@ -48,28 +62,55 @@ async function run() {
 
     logProcessEvent({event: 'worker.started', data: {args, profile}});
     console.log(`Worker profile "${args.profile}": ${jobTypes.map(jobType => `${jobType} ${profile[jobType]}`).join(', ')}`);
-    const stopAutoClear = createTerminalAutoClear({workerLabel: `worker ${args.profile}`});
 
-    const connection = await NativeConnection.connect({
-        address: getTemporalAddress(),
+    // Also clears up after a worker that crashed on this machine.
+    const run = await WorkerRun.start();
+    const earlyStop = handleEarlyStopSignals(async () => {
+        await Chrome.closeAll();
+        run.remove();
     });
+    const outputRoot = getOutputRoot();
+    const connecting = connect();
+    const problems = await Promise.all([
+        checkOutputRoot(outputRoot),
+        profile.capture + profile.captureHeavy > 0 ? checkChrome() : [],
+        profile.script > 0 ? checkScriptTools() : [],
+        connecting.then(
+            ({client}) => forgetCrashedWorkers(client).then(() => checkVersions(client)),
+            (err: Error) => [err.message],
+        ),
+    ]).then(results => results.flat());
+    // The process is about to end, and the checks failed only because their Chrome was closed.
+    if (earlyStop.isStopping()) return new Promise(() => {});
+    if (problems.length > 0) {
+        run.remove();
+        throw new NotReadyError(`This machine isn't ready, so the worker takes no work:\n${problems.map(problem => `  - ${problem}`).join('\n')}`);
+    }
 
-    setServerCheck(() => connection.withDeadline(Date.now() + SERVER_CHECK_TIMEOUT_MS, () => connection.workflowService.getSystemInfo({})));
-
-    const client = new Client({connection});
-    await refuseJobsFromOtherVersions(client);
+    const {client, connection} = await connecting;
+    const stopAutoClear = createTerminalAutoClear({workerLabel: `worker ${args.profile}`});
+    setServer(createServer(client, connection));
     await ensureQueue(client, {replaceOtherVersion: true});
+    const drives = DriveWatch.current;
+    await drives.start(outputRoot!);
 
     const workers = [
-        // Every worker moves jobs along and sets them up, so these never wait behind a capture or script.
+        // Every worker moves jobs along, so this never waits for a drive or behind a capture or script.
         await Worker.create({
             connection,
             taskQueue: TASK_QUEUE_CORE,
             workflowsPath: require.resolve('../workflows'),
-            activities: {findClosedWorkflows, findOrphanedTasks, listOpenJobs, makeOutputDirectory},
+            activities: {findClosedWorkflows, findOrphanedTasks, listOpenJobs},
             maxConcurrentActivityTaskExecutions: MAX_CORE_ACTIVITIES,
             maxCachedWorkflows: MAX_CACHED_WORKFLOWS,
             maxConcurrentWorkflowTaskExecutions: MAX_WORKFLOW_TASKS,
+            shutdownGraceTime: SHUTDOWN_GRACE_TIME,
+        }),
+        await Worker.create({
+            connection,
+            taskQueue: TASK_QUEUE_SETUP,
+            activities: {makeOutputDirectory},
+            tuner: createTuner(MAX_SETUP_ACTIVITIES, drives),
             shutdownGraceTime: SHUTDOWN_GRACE_TIME,
         }),
     ];
@@ -80,20 +121,32 @@ async function run() {
                 activities: JOB_ACTIVITIES[jobType],
                 connection,
                 taskQueue: JOB_TASK_QUEUES[jobType],
-                maxConcurrentActivityTaskExecutions: profile[jobType],
+                tuner: createTuner(profile[jobType], drives),
                 shutdownGraceTime: SHUTDOWN_GRACE_TIME,
             }),
         );
     }
 
-    const run = await WorkerRun.start();
     keepAwake();
 
+    let isStopping = false;
+    const getReport = (): WorkerReport => ({
+        state: isStopping ? 'stopping' : drives.missing ? 'waiting-for-drive' : 'ready',
+        waitingFor: drives.missing ?? null,
+        running: listRunningTasks().map(({workflowId, label, waitingFor}) => {
+            const separator = workflowId.lastIndexOf('/');
+            return {jobId: workflowId.slice(0, separator), taskId: workflowId.slice(separator + 1), label, waitingFor};
+        }),
+    });
+    const stopPresence = await startPresence({client, connection, profile: args.profile, limits: profile, getReport});
+
     const stopTakingWork = () => {
+        isStopping = true;
         stopAutoClear?.();
         for (const worker of workers) if (worker.getState() === 'RUNNING') worker.shutdown();
     };
     handleStopSignals({stopTakingWork});
+    earlyStop.remove();
 
     try {
         await Promise.all(workers.map(worker => worker.run()));
@@ -107,22 +160,31 @@ async function run() {
         throw err;
     }
 
+    drives.stop();
+    await stopPresence();
     run.remove();
     await connection.close();
     logProcessEvent({event: 'worker.stopped'});
 }
 
-async function refuseJobsFromOtherVersions(client: Client) {
-    const jobs = await findJobsFromOtherVersions(client);
-    if (jobs.length === 0) return;
-    const list = jobs.map(({id, name, version}) => `  ${name} (${id}), from ${version}`).join('\n');
-    throw new Error(
-        `This is Orchestrator ${VERSION}, and these jobs from another version are still open:\n${list}\nFinish or cancel them with that version first`,
-    );
+async function connect() {
+    const address = getTemporalAddress();
+    const connection = await NativeConnection.connect({address}).catch(err => {
+        throw new Error(`The Temporal server at ${address} can't be reached`, {cause: err});
+    });
+    return {connection, client: new Client({connection})};
 }
 
-run().catch(err => {
-    logProcessEvent({event: 'worker.crashed', data: {error: err instanceof Error ? {name: err.name, message: err.message, stack: err.stack} : {error: err}}});
-    console.error(err);
-    process.exit(1);
-});
+class NotReadyError extends Error {}
+
+run().then(
+    () => leave(0),
+    err => {
+        logProcessEvent({
+            event: 'worker.crashed',
+            data: {error: err instanceof Error ? {name: err.name, message: err.message, stack: err.stack} : {error: err}},
+        });
+        console.error(err instanceof NotReadyError ? err.message : err);
+        return leave(1);
+    },
+);

@@ -65,10 +65,9 @@ function fixture(t) {
         assert.deepEqual(fs.readdirSync(outputRootPath), files);
         assert.deepEqual(await findChrome(), []);
         assert.deepEqual(
-            fs.readdirSync(WorkerRun.current.path).filter(name => name.startsWith('chrome-')),
+            fs.readdirSync(WorkerRun.current.path).filter(name => name.startsWith('chrome-') || name.startsWith('capture-')),
             [],
         );
-        assert.deepEqual(fs.readdirSync(path.join(WorkerRun.current.path, 'staging')), []);
     }
     return {assertNothingLeft, env, outputRootPath, start, started};
 }
@@ -153,4 +152,13 @@ test('closing Chrome leaves no timer that would keep a stopping worker open', as
     const before = countTimers();
     assert.equal(await chrome.close(), 'closed');
     assert.ok(countTimers() <= before);
+});
+
+test('a stop during startup closes every Chrome that is open or opening', async t => {
+    const f = fixture(t);
+    const [open, opening] = [new Chrome(), new Chrome()];
+    await open.launch();
+    void opening.launch();
+    await Chrome.closeAll();
+    await f.assertNothingLeft([]);
 });

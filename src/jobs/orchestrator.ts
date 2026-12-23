@@ -6,17 +6,18 @@ import {TASK_QUEUE_CORE} from '../constants';
 import type {JobInput} from '../workflows/job';
 import {compareRunOrder} from './allocator';
 import {checkJob} from './jobFile';
-import {describeWorkflow, ensureQueue} from './lookup';
+import {describeWorkflow, ensureQueue, readPayload} from './lookup';
 import {getDetails, getTasks, getTaskWorkflows, retryTasks, setPaused, setPriority, skipTasks, type JobSnapshot} from './messages';
 import {JobPlan} from './plan';
-import type {JobDefinition, JobDetails, JobSummary, Priority, Task, TaskFilter, TaskPage} from './types';
+import type {JobDefinition, JobDetails, JobSummary, Priority, Task, TaskFilter, TaskPage, WorkerStatus} from './types';
+import {listWorkers} from './workers';
 
 const WORKER_TIMEOUT_MS = 10_000;
 const NO_WORKER = 'No worker answered. Start one, then try again';
 const CHANGE_NOT_CONFIRMED = 'No worker answered, so this may still happen once one starts. Check the job before you try again';
 const STARTED = 2;
 
-type Progress = Pick<Task, 'state' | 'machine' | 'startedAt'>;
+type Progress = Pick<Task, 'state' | 'machine' | 'startedAt' | 'waitingFor'>;
 
 // Everything you can do with jobs. The terminal commands use only this, and a UI can too.
 // Every answer is plain data from ./types.
@@ -101,6 +102,11 @@ export class Orchestrator {
         return {...page, tasks: page.tasks.map(task => (task.state === 'running' ? {...task, ...progress.get(task.id)} : task))};
     }
 
+    // Every worker with what it's doing, by machine.
+    async listWorkers(): Promise<Array<WorkerStatus>> {
+        return listWorkers(this.client);
+    }
+
     // Gives suspended tasks three new runs. Leave out the task IDs for all of them.
     async retry(id: string, taskIds?: Array<string>): Promise<Array<string>> {
         return this.#change(id, () => this.client.workflow.getHandle(id).executeUpdate(retryTasks, {args: [taskIds ?? null]}));
@@ -180,14 +186,15 @@ export class Orchestrator {
             state: 'running',
             machine: activity.lastWorkerIdentity ? getMachineFromIdentity(activity.lastWorkerIdentity) : null,
             startedAt: seconds ? new Date(Number(seconds) * 1000).toISOString() : null,
+            waitingFor: readPayload<{waitingFor?: string | null}>(activity.heartbeatDetails?.payloads)?.waitingFor ?? null,
         };
     }
 
     async #readDefinition(id: string): Promise<JobDefinition> {
         const {events} = await this.client.workflow.getHandle(id).fetchHistory();
-        const payload = events?.[0]?.workflowExecutionStartedEventAttributes?.input?.payloads?.[0]?.data;
-        if (!payload) throw new Error(`Could not read the definition of job ${id}`);
-        return (JSON.parse(Buffer.from(payload).toString('utf-8')) as JobInput).definition;
+        const input = readPayload<JobInput>(events?.[0]?.workflowExecutionStartedEventAttributes?.input?.payloads);
+        if (!input) throw new Error(`Could not read the definition of job ${id}`);
+        return input.definition;
     }
 }
 
