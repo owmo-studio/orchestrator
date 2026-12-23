@@ -257,8 +257,8 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
             } else if (end.outcome === 'suspended') {
                 plan.recordFailure(end.id, end.runs, end.failure);
                 plan.suspend(end.id);
-            } else if (ending || end.outcome === 'stopped') {
-                plan.release(end.id);
+            } else if (ending || end.outcome === 'released') {
+                plan.release(end.id, end.runs);
             } else {
                 plan.recordFailure(end.id, end.runs, endedOutside('cancelled'));
                 plan.suspend(end.id);

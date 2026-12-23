@@ -54,9 +54,6 @@ export const MAX_PADDING = 20;
 export const HEARTBEAT_TIMEOUT = '5 minutes';
 
 // Workers
-// How long a new worker only moves jobs along before it takes frames and scripts. If it was the only one, this gives
-// the spots it left to the most important jobs first.
-export const HEAD_START_MS = 3000;
 // How often a worker reports what it's doing, and when to count it as lost.
 export const PRESENCE_INTERVAL_MS = 5000;
 export const LOST_CONTACT_AFTER_MS = 60 * 1000;

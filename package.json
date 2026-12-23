@@ -14,6 +14,8 @@
         "submit:test": "NODE_ENV=test ts-node src/clients/submit.cli.ts",
         "jobs": "NODE_ENV=production ts-node src/clients/jobs.cli.ts",
         "jobs:test": "NODE_ENV=test ts-node src/clients/jobs.cli.ts",
+        "flush": "NODE_ENV=production ts-node src/clients/jobs.cli.ts flush",
+        "flush:test": "NODE_ENV=test ts-node src/clients/jobs.cli.ts flush",
         "clean": "rm -rf ./lib & rm -rf ./out/*",
         "test": "node --test --require ts-node/register tests/*.test.cjs",
         "check": "tsc --noEmit && eslint . --max-warnings 0 && prettier --check . && npm test"

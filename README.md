@@ -20,6 +20,7 @@ The plain commands are for production. Add `:test` to all of them for a test:
 | Start a worker   | `npm run worker`                                           | `npm run worker:test`       |
 | Submit a job     | `npm run submit`                                           | `npm run submit:test`       |
 | See the jobs     | `npm run jobs`                                             | `npm run jobs:test`         |
+| Flush the queue  | `npm run flush`                                            | `npm run flush:test`        |
 | Files go to      | `OUTPUT_ROOT_PATH` in `.env`                               | `out/` in this repo         |
 | Jobs             | Saved in a database, with daily backups                    | Gone when the server stops  |
 | Port and web UI  | 7233, http://localhost:8080                                | 7234, http://localhost:8234 |
@@ -182,7 +183,15 @@ A machine that crashes or loses contact uses up a run. Stopping a worker doesn't
 
 Up to 10 tasks of each type (`capture`, `captureHeavy`, `script`) are handed to workers at a time, across all jobs. Each free spot goes to the job with the highest priority, then the one submitted first. A job hands out all of one sequence's frames before the next sequence starts. The limit is `POOL_SIZE` in [`constants.ts`](src/constants.ts).
 
-A new job never interrupts work that is running, and waits for a spot if all 10 are taken. To start an urgent job now, press Ctrl+C twice on a worker and start it again. It then takes the urgent job, and the work it dropped starts over later.
+A new job waits for a spot if all 10 are taken, even if it's urgent. To let it in sooner, flush the queue after you submit it:
+
+```bash
+npm run flush
+```
+
+This takes back the spot of every task that no worker has started, and gives the spots out again by priority. Running work carries on, and the next free worker takes the most important task. Flush after raising a job's priority too. If a job has scripts that run before its frames, flush again once they're done.
+
+If you can't wait for a worker to finish, flush first, then press Ctrl+C twice on a worker and start it again. The work it dropped keeps its spot and starts over later.
 
 ### In code
 

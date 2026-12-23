@@ -3,14 +3,15 @@ import {v4 as uuidv4} from 'uuid';
 import {delay} from '../common/helpers';
 import {getMachineFromIdentity} from '../common/identity';
 import {VERSION} from '../common/version';
-import {TASK_QUEUE_CORE} from '../constants';
+import {QUEUE_WORKFLOW_ID, TASK_QUEUE_CORE} from '../constants';
 import type {JobInput} from '../workflows/job';
 import {compareRunOrder} from './allocator';
+import {flushSpots} from './flush';
 import {checkJob} from './jobFile';
-import {describeWorkflow, ensureQueue, readPayload} from './lookup';
-import {getDetails, getTasks, getTaskWorkflows, retryTasks, setPaused, setPriority, skipTasks, type JobSnapshot} from './messages';
+import {describeWorkflow, ensureQueue, isWorkflowOpen, readPayload} from './lookup';
+import {getDetails, getSpots, getTasks, getTaskWorkflows, retryTasks, setPaused, setPriority, skipTasks, type JobSnapshot} from './messages';
 import {JobPlan} from './plan';
-import type {JobDefinition, JobDetails, JobSummary, Priority, Task, TaskFilter, TaskPage, WorkerStatus} from './types';
+import type {FlushResult, JobDefinition, JobDetails, JobSummary, Priority, Task, TaskFilter, TaskPage, WorkerStatus} from './types';
 import {listWorkers} from './workers';
 
 const WORKER_TIMEOUT_MS = 10_000;
@@ -139,6 +140,15 @@ export class Orchestrator {
     // Affects every task that has no spot in a pool yet.
     async setPriority(id: string, priority: Priority): Promise<void> {
         return this.#change(id, () => this.client.workflow.getHandle(id).executeUpdate(setPriority, {args: [priority]}));
+    }
+
+    // Takes back the spots of tasks that no worker has started, and gives them out again by priority. Running work carries on.
+    async flush(): Promise<FlushResult> {
+        if (!(await isWorkflowOpen(this.client, QUEUE_WORKFLOW_ID))) return {released: 0, given: []};
+        const queue = this.client.workflow.getHandle(QUEUE_WORKFLOW_ID);
+        const {released, given} = await flushSpots(this.client, () => this.#ask(() => queue.query(getSpots)));
+        const jobs = (await this.listJobs()).filter(({id}) => given.has(id));
+        return {released, given: jobs.map(({id, name, priority}) => ({id, name, priority, tasks: given.get(id)!}))};
     }
 
     async #describe(id: string) {

@@ -11,7 +11,6 @@ import {ignoreClosedTerminal, logProcessEvent, setTerminalTitle} from '../common
 import {getOutputRoot} from '../common/outputRoot';
 import {findTemporalAddress, getTemporalAddress} from '../common/temporalAddress';
 import {
-    HEAD_START_MS,
     JOB_TASK_QUEUES,
     MAX_CACHED_WORKFLOWS,
     MAX_CORE_ACTIVITIES,
@@ -130,7 +129,7 @@ async function run(): Promise<void> {
                 activities: JOB_ACTIVITIES[jobType],
                 connection,
                 taskQueue: JOB_TASK_QUEUES[jobType],
-                tuner: createTuner(profile[jobType], drives, HEAD_START_MS),
+                tuner: createTuner(profile[jobType], drives),
                 shutdownGraceTime: SHUTDOWN_GRACE_TIME,
             }),
         );

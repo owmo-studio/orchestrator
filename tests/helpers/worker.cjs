@@ -35,7 +35,7 @@ function workerLab(t, server) {
     // One frame that never runs, because this worker takes only scripts.
     async function submit({name, priority = 'normal'} = {}) {
         const outputPath = name ? path.join(root, name) : root;
-        const id = await orchestrator.submit(defineJob({priority, outputPath, scripts: {work: {pre: [{path: scriptPath}]}}}));
+        const id = await orchestrator.submit(defineJob({...(name && {name}), priority, outputPath, scripts: {work: {pre: [{path: scriptPath}]}}}));
         return {id, cancel: () => orchestrator.cancel(id), view: () => orchestrator.getJob(id)};
     }
     return {orchestrator, root, read, startWorker, submit, finish: () => fs.writeFileSync(path.join(root, 'finish'), '')};

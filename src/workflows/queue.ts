@@ -2,7 +2,7 @@ import {condition, continueAsNew, getExternalWorkflowHandle, log, proxyActivitie
 import type * as activities from '../activities';
 import {LOST_WORK_CHECK_INTERVAL, POOL_SIZE} from '../constants';
 import {SpotAllocator, type AllocatorState, type Spot} from '../jobs/allocator';
-import {jobClosed, jobReported, reportRequested, spotGranted, tasksLost} from '../jobs/messages';
+import {getSpots, jobClosed, jobReported, reportRequested, spotGranted, tasksLost} from '../jobs/messages';
 import {isHistoryLong} from './history';
 
 export interface QueueInput {
@@ -31,6 +31,7 @@ export async function queue(input: QueueInput = {}): Promise<void> {
 
     setHandler(jobReported, report => allocator.report(report));
     setHandler(jobClosed, jobId => allocator.remove(jobId));
+    setHandler(getSpots, () => allocator.state);
 
     async function sendSpot({jobId, pool}: Spot) {
         sending++;

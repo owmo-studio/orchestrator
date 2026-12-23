@@ -165,6 +165,14 @@ export interface WorkerInfo {
     startedAt: string;
 }
 
+// What flushing the queue did.
+export interface FlushResult {
+    // How many waiting tasks gave up their spot.
+    released: number;
+    // The jobs that got those spots, in the order they run.
+    given: Array<{id: string; name: string; priority: Priority; tasks: number}>;
+}
+
 export interface WorkerStatus extends WorkerInfo, WorkerReport {
     lastSeenAt: string;
 }

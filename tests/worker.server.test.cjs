@@ -16,6 +16,15 @@ before(async () => {
 });
 after(() => server?.teardown());
 
+function runCommand(...args) {
+    return spawnSync(process.execPath, ['--require', 'ts-node/register', ...args], {
+        cwd: path.join(__dirname, '..'),
+        env: {...process.env, NODE_ENV: 'production', TEMPORAL_ADDRESS: server.address},
+        encoding: 'utf8',
+        timeout: START_TIMEOUT_MS,
+    });
+}
+
 test('Ctrl+C once finishes the current work, then the worker exits promptly', async t => {
     const f = workerLab(t, server);
     const {worker, exited, output} = await f.startWorker();
@@ -56,7 +65,7 @@ test('a stop command hands the work back, and another worker takes it straight a
     await second.exited;
 });
 
-test('stopping the only worker lets an urgent job go first when it starts again, though every spot was taken', async t => {
+test('after a flush, the only worker takes an urgent job first when it is stopped and started again', async t => {
     const f = workerLab(t, server);
     const started = name => fs.existsSync(path.join(f.root, name, 'started'));
     const names = Array.from({length: POOL_SIZE + 2}, (_, i) => `other${i}`);
@@ -65,15 +74,17 @@ test('stopping the only worker lets an urgent job go first when it starts again,
     const first = await f.startWorker();
     await until(() => names.filter(started).length === 4, START_TIMEOUT_MS);
     await until(async () => (await Promise.all(jobs.map(job => job.view()))).filter(({active}) => active[0]?.id === 'pre-1').length === POOL_SIZE);
+
     jobs.push(await f.submit({name: 'urgent', priority: 'urgent'}));
-    // Its script can only wait for a spot once its folder is there.
-    await until(() => fs.existsSync(path.join(f.root, 'urgent', 'job.json')));
-    await until(async () => (await jobs.at(-1).view()).status === 'waiting');
+    const flush = runCommand('src/clients/jobs.cli.ts', 'flush');
+    assert.equal(flush.status, 0, flush.stderr);
+    assert.match(flush.stdout, /^Flushed 6 waiting tasks\. Next in line:\n\nJOB +NAME +PRIORITY +TASKS\n\S+ +urgent +urgent +1\n/);
+    assert.equal(names.filter(started).length, 4);
+
     first.worker.kill('SIGTERM');
     assert.equal((await first.exited).code, 0, first.output());
     assert.equal(started('urgent'), false);
     for (const name of names) fs.rmSync(path.join(f.root, name, 'started'), {force: true});
-
     const second = await f.startWorker();
     await until(() => names.filter(started).length + Number(started('urgent')) === 4, START_TIMEOUT_MS);
     assert.ok(started('urgent'), second.output());
@@ -206,12 +217,7 @@ test('submit shows the whole job with its environment, and needs only a server',
     const f = workerLab(t, server);
     const file = path.join(f.root, 'blue.json');
     fs.writeFileSync(file, JSON.stringify({format: 1, ...defineJob({name: 'blue', outputPath: path.join(f.root, 'blue')})}));
-    const submit = spawnSync(process.execPath, ['--require', 'ts-node/register', 'src/clients/submit.cli.ts', '--file', file, '--yes'], {
-        cwd: path.join(__dirname, '..'),
-        env: {...process.env, NODE_ENV: 'production', TEMPORAL_ADDRESS: server.address},
-        encoding: 'utf8',
-        timeout: START_TIMEOUT_MS,
-    });
+    const submit = runCommand('src/clients/submit.cli.ts', '--file', file, '--yes');
     assert.equal(submit.status, 0, submit.stderr);
     const id = /Submitted "blue" to production - (\S+)/.exec(submit.stdout)?.[1];
     t.after(() => f.orchestrator.cancel(id));

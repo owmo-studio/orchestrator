@@ -5,11 +5,7 @@
 ### Features
 
 - Jobs can be `urgent`, which runs before `high`. The others are unchanged, so existing job files still work.
-
-### Fixes
-
-- Stopping a worker with Ctrl+C twice makes room for the most important job, which the worker takes when it starts again. The dropped frame used to keep its place in the queue, so a worker could take two more ordinary frames before an urgent one.
-- Work dropped from a paused job waits until the job is resumed. Another worker used to take it straight away.
+- `npm run flush` hands out the places in line again by priority, so an urgent job doesn't wait behind the 10 tasks of each type that were already lined up. Running work carries on.
 
 ## 0.12.0 — 2026-12-23
 

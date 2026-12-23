@@ -154,9 +154,9 @@ export class JobPlan {
         this.#advance();
     }
 
-    // Puts a task that was cancelled or cut short back where it was.
-    release(id: string): void {
-        this.#find(id, 'active').chain.status = 'ready';
+    // Puts a task that was cancelled or gave up its spot back where it was.
+    release(id: string, runs: number): void {
+        Object.assign(this.#find(id, 'active').chain, {status: 'ready', runs});
     }
 
     finish(id: string, runs: number, {machine, startedAt, finishedAt}: TaskResult): void {
