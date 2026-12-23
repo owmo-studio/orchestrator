@@ -1,0 +1,133 @@
+# The production Temporal server: Temporal, its web UI and one Postgres database.
+# Run it with the npm commands in README.md, which also create the .env file it needs.
+name: orchestrator-server
+
+x-temporal-database: &temporal-database
+    DB: postgres12
+    DB_PORT: 5432
+    POSTGRES_SEEDS: postgres
+    POSTGRES_USER: temporal
+    POSTGRES_PWD: ${POSTGRES_PASSWORD:?run "npm run server" to create server/.env}
+
+x-logging: &logging
+    driver: local
+    options:
+        max-size: 20m
+        max-file: '5'
+
+services:
+    postgres:
+        image: postgres:16.16
+        environment:
+            POSTGRES_USER: temporal
+            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run "npm run server" to create server/.env}
+        volumes:
+            - database:/var/lib/postgresql/data
+        healthcheck:
+            # Over the network, because the first start also runs a private server while it sets up.
+            test: [CMD, pg_isready, --host=127.0.0.1, --username=temporal]
+            interval: 5s
+            timeout: 5s
+            retries: 12
+            start_period: 30s
+        restart: unless-stopped
+        logging: *logging
+
+    # Creates or updates the database structure, then exits.
+    schema:
+        image: temporalio/admin-tools:1.32.4
+        environment:
+            <<: *temporal-database
+            SQL_PASSWORD: ${POSTGRES_PASSWORD}
+        volumes:
+            - ./scripts:/orchestrator:ro
+        entrypoint: [/bin/sh, /orchestrator/schema.sh]
+        depends_on:
+            postgres:
+                condition: service_healthy
+        logging: *logging
+
+    temporal:
+        image: temporalio/server:1.32.4
+        environment:
+            <<: *temporal-database
+            BIND_ON_IP: 0.0.0.0
+            # There is no sign-in. Later versions of Temporal don't start unless this says so.
+            TEMPORAL_ALLOW_NO_AUTH: 'true'
+            # Fixed when the server first starts. Changing it later needs a new, empty server.
+            NUM_HISTORY_SHARDS: 512
+            DYNAMIC_CONFIG_FILE_PATH: /orchestrator/settings.yaml
+        volumes:
+            - ./settings.yaml:/orchestrator/settings.yaml:ro
+        labels:
+            orchestrator.settings: ${SETTINGS_VERSION:-}
+        ports:
+            - ${TEMPORAL_PORT:-7233}:7233
+        healthcheck:
+            test: [CMD, nc, -z, localhost, '7233']
+            interval: 5s
+            timeout: 3s
+            retries: 24
+            start_period: 30s
+        depends_on:
+            schema:
+                condition: service_completed_successfully
+        restart: unless-stopped
+        logging: *logging
+
+    # Creates the namespace, or updates how long it keeps finished jobs, then exits.
+    namespace:
+        image: temporalio/admin-tools:1.32.4
+        environment:
+            TEMPORAL_ADDRESS: temporal:7233
+            RETENTION: 30d
+        volumes:
+            - ./scripts:/orchestrator:ro
+        entrypoint: [/bin/sh, /orchestrator/namespace.sh]
+        depends_on:
+            temporal:
+                condition: service_healthy
+        logging: *logging
+
+    ui:
+        image: temporalio/ui:2.56.4
+        environment:
+            TEMPORAL_ADDRESS: temporal:7233
+        ports:
+            - ${UI_PORT:-8080}:8080
+        depends_on:
+            namespace:
+                condition: service_completed_successfully
+        restart: unless-stopped
+        logging: *logging
+
+    # Saves a copy of the database every day.
+    backup:
+        image: postgres:16.16
+        environment:
+            PGHOST: postgres
+            PGUSER: temporal
+            PGPASSWORD: ${POSTGRES_PASSWORD}
+            BACKUPS_TO_KEEP: ${BACKUPS_TO_KEEP:-14}
+        volumes:
+            - ./scripts:/orchestrator:ro
+            - ${BACKUP_PATH:-./backups}:/backups
+        entrypoint: [/bin/bash, /orchestrator/backup.sh]
+        command: [schedule]
+        init: true
+        labels:
+            orchestrator.scripts: ${SCRIPTS_VERSION:-}
+        healthcheck:
+            test: [CMD, bash, /orchestrator/backup.sh, status]
+            interval: 10m
+            retries: 1
+            start_period: 10m
+        depends_on:
+            namespace:
+                condition: service_completed_successfully
+        restart: unless-stopped
+        logging: *logging
+
+volumes:
+    database:
+        name: orchestrator-server-database

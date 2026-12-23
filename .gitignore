@@ -30,3 +30,4 @@ workflow-bundle.js
 /out/*
 !/out/.gitkeep
 /logs/
+/server/backups/

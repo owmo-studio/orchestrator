@@ -4,7 +4,11 @@
     "private": true,
     "scripts": {
         "submit": "ts-node src/clients/submit.cli.ts",
-        "temporal": "temporal server start-dev --ui-port 8080",
+        "temporal": "temporal server start-dev --port 7234 --ui-port 8234 --dynamic-config-value matching.numTaskqueueReadPartitions=1 --dynamic-config-value matching.numTaskqueueWritePartitions=1",
+        "server": "bash server/scripts/server.sh start",
+        "server:stop": "bash server/scripts/server.sh stop",
+        "server:backup": "bash server/scripts/server.sh backup",
+        "server:restore": "bash server/scripts/server.sh restore",
         "worker": "ts-node src/workers/worker.ts",
         "worker.prod": "NODE_ENV=production ts-node src/workers/worker.ts",
         "submit.prod": "NODE_ENV=production ts-node src/clients/submit.cli.ts",

@@ -33,7 +33,6 @@ Profiles are in [`worker.profiles.json`](worker.profiles.json). Each one sets ho
 - A worker runs one capture at a time, counting `capture` and `captureHeavy` together. Start another worker to run more.
 - Each capture gets its own Chrome, which closes when the frame ends.
 - A Mac stays awake while a worker is running.
-- `npm run temporal` keeps jobs in memory. To keep waiting jobs after it restarts, pass a database file: `npm run temporal -- --db-filename <path>`.
 
 ### Stopping a worker
 
@@ -45,6 +44,17 @@ Profiles are in [`worker.profiles.json`](worker.profiles.json). Each one sets ho
 | A crash, or `kill -9`         | The next worker to start on that machine clears up after it |
 
 After a crash, or after losing contact with the server, a task waits up to 5 minutes before another worker takes it.
+
+## Temporal server
+
+|                 | Testing                            | Production                                                 |
+| --------------- | ---------------------------------- | ---------------------------------------------------------- |
+| Start it        | `npm run temporal`                 | `npm run server`, see [the server guide](server/README.md) |
+| Jobs            | In memory, gone when it stops      | Saved in a database, with daily backups                    |
+| Port and web UI | 7234, http://localhost:8234        | 7233, http://localhost:8080                                |
+| Used by         | `npm run worker`, `npm run submit` | `npm run worker.prod`, `npm run submit.prod`               |
+
+The production commands connect to `TEMPORAL_ADDRESS` in `.env`, such as `localhost:7233`. They stop with an error if it isn't set.
 
 ## Checks
 
