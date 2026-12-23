@@ -7,6 +7,7 @@ const path = require('node:path');
 const {after, before, test} = require('node:test');
 const {CancelledFailure} = require('@temporalio/activity');
 const {MockActivityEnvironment} = require('@temporalio/testing');
+const JSZip = require('jszip');
 const {snapshotCanvasArchiveDownloads} = require('../src/activities/snapshotCanvasArchiveDownloads');
 const {Chrome} = require('../src/capture/chrome');
 const {assertCompletePng} = require('../src/common/png');
@@ -22,6 +23,29 @@ canvas.width = Number(params.get('size')) || config.width;
 canvas.height = Number(params.get('size')) || config.height;
 canvas.getContext('2d').fillRect(0, 0, 10, 10);
 fetch('/started');
+// Every way that artwork starts a download, without a pause between them.
+for (let i = 0; i < Number(params.get('downloads')); i++) {
+    const link = document.createElement('a');
+    link.download = i + '.txt';
+    if (i % 3 === 0) {
+        link.href = 'data:text/plain,view ' + i;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    } else {
+        link.href = URL.createObjectURL(new Blob(['view ' + i]));
+        if (i % 3 === 1) link.click();
+        else link.dispatchEvent(new MouseEvent('click'));
+        URL.revokeObjectURL(link.href);
+    }
+}
+if (params.has('downloads')) {
+    const link = document.createElement('a');
+    link.href = 'data:text/plain,prevented';
+    link.download = 'prevented.txt';
+    link.addEventListener('click', event => event.preventDefault());
+    link.click();
+}
 const status = params.get('status');
 if (status !== 'none') postMessage({type: 'status', data: status, message: 'artwork failed'}, '*');
 </script>`;
@@ -77,6 +101,16 @@ test('a capture publishes a complete PNG and closes its Chrome', async t => {
     const {screenshot} = await f.start('done');
     assertCompletePng(fs.readFileSync(screenshot), 64, 48);
     await f.assertNothingLeft(['seed.png']);
+});
+
+test('every file that artwork downloads is collected, however many it starts at once', async t => {
+    const f = fixture(t);
+    const {archive} = await f.start('done', {query: '&downloads=99'});
+    const {files} = await JSZip.loadAsync(fs.readFileSync(archive));
+    const expected = Array.from({length: 99}, (_, i) => [`seed.${i}.txt`, `view ${i}`]);
+    const collected = await Promise.all(Object.values(files).map(async file => [file.name, await file.async('string')]));
+    assert.deepEqual(collected.sort(), expected.sort());
+    await f.assertNothingLeft(['seed.png', 'seed.zip']);
 });
 
 test('a canvas too large for Chrome fails instead of publishing an empty PNG', async t => {
