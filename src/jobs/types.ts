@@ -1,14 +1,17 @@
 // Plain data that describes jobs. The terminal commands use it now, and a UI can use the same shapes.
-import type {CaptureType, JobType, ScriptConfig} from '../interfaces';
+import type {ScriptConfig} from '../interfaces';
 
 export const PRIORITIES = ['urgent', 'high', 'normal', 'low'] as const;
 export type Priority = (typeof PRIORITIES)[number];
 
+// Which workers may run a job's execute tasks. A worker's profile lists the tags it takes.
+export const TAGS = ['general', 'dedicated'] as const;
+export type Tag = (typeof TAGS)[number];
+
 export interface JobDefinition {
     name: string;
     priority: Priority;
-    // Which pool the frames go in.
-    captureType: CaptureType;
+    tag: Tag;
     // Folder everything is written to. The job creates its last part if needed, so the rest must exist.
     outputPath: string;
     // One sequence per seed, or one still frame per seed when there is no `sequence`.
@@ -22,7 +25,7 @@ export interface JobDefinition {
     };
     width: number;
     height: number;
-    // Render time allowed for each frame. Left out, it is the limit for its capture type.
+    // Render time allowed for each frame. Left out, it is the limit for the job's tag.
     frameTimeLimitMinutes?: number;
     // Settings for one kind of renderer, kept apart from the ones every job needs.
     renderer: {
@@ -33,16 +36,21 @@ export interface JobDefinition {
     scripts?: ScriptConfig;
 }
 
-export const JOB_FILE_FORMAT = 1;
+export const JOB_FILE_FORMAT = 2;
 
 // What `job.json` holds.
 export type JobFile = {format: typeof JOB_FILE_FORMAT} & JobDefinition;
 
-// Each pool holds a limited number of tasks across all jobs.
-export const POOLS = ['capture', 'captureHeavy', 'script', 'setup'] as const;
-export type Pool = (typeof POOLS)[number];
+// Each tag has a task queue of its own, because a worker can only choose its work by queue.
+export type ExecuteQueue = `execute-${Tag}`;
+export const getExecuteQueue = (tag: Tag): ExecuteQueue => `execute-${tag}`;
 
-export type TaskKind = 'setup' | 'script' | 'capture';
+// Each pool holds a limited number of tasks across all jobs. Its name is also the task queue they go to.
+export type Pool = ExecuteQueue | 'script' | 'setup';
+export const POOLS: ReadonlyArray<Pool> = [...TAGS.map(getExecuteQueue), 'script', 'setup'];
+
+// execute: needs the whole machine, such as a frame. script: light work that runs alongside.
+export type TaskKind = 'setup' | 'script' | 'execute';
 
 // waiting: needs earlier work, or a spot in its pool. queued: has a spot, and waits for a worker.
 export const TASK_STATES = ['waiting', 'queued', 'running', 'suspended', 'skipped', 'done'] as const;
@@ -92,7 +100,7 @@ export interface JobSummary {
     status: JobStatus;
     paused: boolean;
     priority: Priority;
-    captureType: CaptureType;
+    tag: Tag;
     // The Orchestrator version that submitted the job.
     version: string;
     outputPath: string;
@@ -153,6 +161,13 @@ export interface WorkerReport {
     running: Array<WorkerTask>;
 }
 
+export interface WorkerLimits {
+    // The tags it takes, most important first. However many there are, it runs one execute task at a time.
+    execute: Array<Tag>;
+    // How many scripts it runs at once.
+    script: number;
+}
+
 export interface WorkerInfo {
     id: string;
     // A machine can run several workers.
@@ -160,7 +175,7 @@ export interface WorkerInfo {
     pid: number;
     profile: string;
     // How many tasks of each type it runs at once.
-    limits: Record<JobType, number>;
+    limits: WorkerLimits;
     version: string;
     startedAt: string;
 }

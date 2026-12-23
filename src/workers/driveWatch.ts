@@ -1,6 +1,7 @@
 import {ApplicationFailure} from '@temporalio/common';
 import {DriveNotAnswering, getDrive, isMounted} from '../common/drives';
 import {withTime} from '../common/logging';
+import {Waiters} from '../common/waiters';
 import {DRIVE_MISSING} from '../constants';
 
 const CHECK_INTERVAL_MS = 2000;
@@ -8,7 +9,7 @@ const CHECK_INTERVAL_MS = 2000;
 // Watches the drive that this worker writes to. While it's missing, the worker takes no new work.
 export class DriveWatch {
     static readonly current = new DriveWatch();
-    readonly #waiting = new Set<() => void>();
+    readonly #changed = new Waiters();
     #drive: string | undefined;
     #isMissing = false;
     #timer: NodeJS.Timeout | undefined;
@@ -30,7 +31,7 @@ export class DriveWatch {
         this.#drive = undefined;
         clearTimeout(this.#timer);
         this.#isMissing = false;
-        this.#resume();
+        this.#changed.wake();
     }
 
     // Hands a task back, without using up a run, if the drive it writes to is missing. A job can write to another
@@ -58,15 +59,7 @@ export class DriveWatch {
     async untilReady(signal: AbortSignal): Promise<void> {
         while (this.#isMissing) {
             signal.throwIfAborted();
-            await new Promise<void>(resolve => {
-                const done = () => {
-                    this.#waiting.delete(done);
-                    signal.removeEventListener('abort', done);
-                    resolve();
-                };
-                this.#waiting.add(done);
-                signal.addEventListener('abort', done, {once: true});
-            });
+            await this.#changed.wait(signal);
         }
         signal.throwIfAborted();
     }
@@ -93,10 +86,6 @@ export class DriveWatch {
         this.#isMissing = isMissing;
         if (isMissing) return console.warn(withTime(`Waiting for drive ${this.#drive}. This worker takes no new work until it's connected.`));
         console.log(withTime(`Drive ${this.#drive} is back. Taking work again.`));
-        this.#resume();
-    }
-
-    #resume(): void {
-        for (const resume of [...this.#waiting]) resume();
+        this.#changed.wake();
     }
 }

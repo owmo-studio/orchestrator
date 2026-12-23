@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.14.0 — 2026-12-23
+
+### Breaking changes
+
+- Frames are now `execute` tasks, and a job has a `tag` that says which workers can run them: `general` instead of `capture`, and `dedicated` instead of `captureHeavy`. Job files use format 2, with `tag` instead of `captureType`. Files in format 1 still work.
+- Worker profiles list the tags they take, such as `{"execute": ["dedicated", "general"], "script": 2}`. The `HeavyGPU` profile is now `Dedicated`.
+
+### Features
+
+- A worker can take both `dedicated` and `general` jobs, and still runs one frame at a time. Dedicated work goes first, and general work fills the time when there is none.
+- Any job can allow up to 24 hours for each frame. Before, only heavy ones could.
+
+### Fixes
+
+- `npm run jobs -- view` no longer fails with "Unexpected end of JSON input" once one of the job's scripts has been running for a few seconds.
+
 ## 0.13.0 — 2026-12-23
 
 ### Features

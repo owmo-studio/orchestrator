@@ -8,7 +8,6 @@ const {MAX_CACHED_WORKFLOWS, MAX_WORKFLOW_TASKS} = require('../../src/constants'
 const {ensureQueue} = require('../../src/jobs/lookup');
 const {Orchestrator} = require('../../src/jobs/orchestrator');
 
-const TASK_QUEUES = {capture: 'capture', captureHeavy: 'capture-heavy', script: 'script'};
 // Long, because GitHub's machines are slow. It only matters when something hangs.
 const WAIT_LIMIT_MS = 150_000;
 const SERVER_SETTINGS = ['matching.numTaskqueueReadPartitions=1', 'matching.numTaskqueueWritePartitions=1'];
@@ -35,7 +34,11 @@ async function startLabServer(namespaces) {
 }
 
 // One namespace with fake frames and scripts. `run` decides what each of them does.
-async function openLab(server, namespace, {run = async () => {}, workers = {capture: 4, captureHeavy: 1, script: 4}, lostWorkCheckInterval} = {}) {
+async function openLab(
+    server,
+    namespace,
+    {run = async () => {}, workers = {'execute-general': 4, 'execute-dedicated': 1, script: 4}, lostWorkCheckInterval} = {},
+) {
     const connection = await NativeConnection.connect({address: server.address});
     const orchestrator = new Orchestrator(new Client({connection: await Connection.connect({address: server.address}), namespace}));
     // `log` has the frames and scripts in the order they started, and `fullLog` the folders too.
@@ -43,9 +46,9 @@ async function openLab(server, namespace, {run = async () => {}, workers = {capt
     const fullLog = [];
     const lab = {orchestrator, connection, client: orchestrator.client, log, fullLog, folders: [], run, running: 0, mostRunning: 0, waitingFor: null};
 
-    async function fake(id, params) {
+    async function fake(id, params, getDetails = () => []) {
         const context = Context.current();
-        const heartbeat = setInterval(() => context.heartbeat({waitingFor: lab.waitingFor}), 100);
+        const heartbeat = setInterval(() => context.heartbeat(...getDetails()), 100);
         const startedAt = Date.now();
         fullLog.push(id);
         log.push(id);
@@ -60,7 +63,7 @@ async function openLab(server, namespace, {run = async () => {}, workers = {capt
         }
     }
     const fakes = {
-        snapshotCanvasArchiveDownloads: params => fake(`${params.seed}/${params.frame.index}`, params),
+        snapshotCanvasArchiveDownloads: params => fake(`${params.seed}/${params.frame.index}`, params, () => [{waitingFor: lab.waitingFor}]),
         executeScript: params => fake(params.script.path, params),
         // `run` doesn't apply to folders.
         makeOutputDirectory: async params => {
@@ -84,9 +87,8 @@ async function openLab(server, namespace, {run = async () => {}, workers = {capt
             }),
             await Worker.create({...common, taskQueue: 'setup', activities: fakes}),
         ];
-        for (const [type, count] of Object.entries(workers)) {
-            if (count > 0)
-                created.push(await Worker.create({...common, taskQueue: TASK_QUEUES[type], activities: fakes, maxConcurrentActivityTaskExecutions: count}));
+        for (const [taskQueue, count] of Object.entries(workers)) {
+            if (count > 0) created.push(await Worker.create({...common, taskQueue, activities: fakes, maxConcurrentActivityTaskExecutions: count}));
         }
         active = created.map(worker => ({worker, done: worker.run()}));
     };

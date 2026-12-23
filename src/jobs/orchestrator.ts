@@ -239,7 +239,7 @@ function summarizeNewJob(id: string, definition: JobDefinition): JobSummary {
         status: 'waiting',
         paused: false,
         priority: definition.priority,
-        captureType: definition.captureType,
+        tag: definition.tag,
         version: VERSION,
         outputPath: definition.outputPath,
         submittedAt: new Date().toISOString(),

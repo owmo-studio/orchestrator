@@ -79,7 +79,7 @@ function fixture(t) {
                 url: `http://127.0.0.1:${server.address().port}/?status=${status}${query}`,
                 seed: 'seed',
                 uuid: 'test',
-                captureType: 'capture',
+                tag: 'general',
                 width: 64,
                 height: 48,
                 devicePixelRatio: 1,

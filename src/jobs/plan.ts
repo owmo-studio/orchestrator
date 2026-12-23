@@ -2,7 +2,20 @@ import {parseFrameRanges} from '../common/frameRanges';
 import {shorten} from '../common/text';
 import {MAX_SUSPENDED, POOL_SIZE} from '../constants';
 import type {Frame, FrameRange, Script} from '../interfaces';
-import type {FrameCounts, JobDefinition, Pool, SequenceSummary, Task, TaskFailure, TaskFilter, TaskKind, TaskPage, TaskResult, TaskState} from './types';
+import {
+    getExecuteQueue,
+    type FrameCounts,
+    type JobDefinition,
+    type Pool,
+    type SequenceSummary,
+    type Task,
+    type TaskFailure,
+    type TaskFilter,
+    type TaskKind,
+    type TaskPage,
+    type TaskResult,
+    type TaskState,
+} from './types';
 
 // Older finished tasks keep their state, but not their times and machine.
 const MAX_TASK_RECORDS = 5000;
@@ -12,7 +25,7 @@ export const DEFAULT_TASK_PAGE_SIZE = 500;
 type Phase = 'pre' | 'post';
 
 // Work runs in chains, one step after another. `body` stands for everything one level down.
-type Step = {kind: 'setup'; name: 'setup'} | {kind: 'script'; name: string; script: Script; when: Phase} | {kind: 'capture'; name: ''} | {kind: 'body'};
+type Step = {kind: 'setup'; name: 'setup'} | {kind: 'script'; name: string; script: Script; when: Phase} | {kind: 'execute'; name: ''} | {kind: 'body'};
 
 // Saved between runs of a job's workflow, so it must stay plain data.
 interface ChainState {
@@ -57,7 +70,7 @@ export interface ReadyTask {
     directory: string;
     script?: Script;
     scriptArgs?: Array<string>;
-    // Set for captures.
+    // Set for execute tasks.
     seed?: string;
     frame?: Frame;
 }
@@ -82,7 +95,7 @@ export class JobPlan {
     readonly #jobSteps: Array<Step>;
     readonly #sequenceSteps: Array<Step>;
     readonly #frameSteps: Array<Step>;
-    readonly #captureStep: number;
+    readonly #executeStep: number;
     readonly #skipped: Set<string>;
     #recordCount: number;
 
@@ -103,8 +116,8 @@ export class JobPlan {
               ]
             : [{kind: 'body'}];
         const framePre = scriptSteps('pre', scripts?.frame?.pre);
-        this.#captureStep = framePre.length;
-        this.#frameSteps = [...framePre, {kind: 'capture', name: ''}, ...scriptSteps('post', scripts?.frame?.post)];
+        this.#executeStep = framePre.length;
+        this.#frameSteps = [...framePre, {kind: 'execute', name: ''}, ...scriptSteps('post', scripts?.frame?.post)];
         this.state = state ?? {chain: newChain(), sequences: [], skipped: [], records: {}, machines: []};
         this.#skipped = new Set(this.state.skipped);
         this.#recordCount = Object.keys(this.state.records).length;
@@ -186,8 +199,8 @@ export class JobPlan {
         for (const [i, location] of locations.entries()) {
             this.#skipped.add(ids[i]);
             this.state.skipped.push(ids[i]);
-            // The scripts that follow a capture need its files, so they are skipped with it.
-            if (location.steps[location.chain.step].kind === 'capture') location.chain.step = location.steps.length - 1;
+            // The scripts that follow an execute task need its files, so they are skipped with it.
+            if (location.steps[location.chain.step].kind === 'execute') location.chain.step = location.steps.length - 1;
             this.#next(location);
         }
     }
@@ -261,7 +274,7 @@ export class JobPlan {
     }
 
     #poolOf(step: Step | undefined): Pool | undefined {
-        if (step?.kind === 'capture') return this.definition.captureType;
+        if (step?.kind === 'execute') return getExecuteQueue(this.definition.tag);
         if (step?.kind === 'script') return 'script';
         if (step?.kind === 'setup') return 'setup';
         return undefined;
@@ -346,7 +359,7 @@ export class JobPlan {
             task.script = step.script;
             task.scriptArgs = [event, step.when, ...this.#scriptArgs(sequence, frame), ...(step.script.args ?? [])];
         }
-        if (step.kind === 'capture') Object.assign(task, {seed: this.#seedOf(sequence!, frame!), frame: this.definition.sequence ? this.#frames[frame!] : 0});
+        if (step.kind === 'execute') Object.assign(task, {seed: this.#seedOf(sequence!, frame!), frame: this.definition.sequence ? this.#frames[frame!] : 0});
         // Starting one of the last frames of a sequence can open the next one.
         this.#openSequences();
         return task;
@@ -359,7 +372,7 @@ export class JobPlan {
         if (sequence !== undefined && frame !== undefined && chain.step >= steps.length) {
             const state = this.state.sequences[sequence];
             delete state.frames[frame];
-            if (!this.#skipped.has(this.#idOf({...location, chain: {...chain, step: this.#captureStep}}))) state.done++;
+            if (!this.#skipped.has(this.#idOf({...location, chain: {...chain, step: this.#executeStep}}))) state.done++;
         }
         this.#advance();
     }
@@ -388,11 +401,11 @@ export class JobPlan {
         }
     }
 
-    // How many of a sequence's captures are still to be handed out, leaving out anything that waits for a decision.
+    // How many of a sequence's execute tasks are still to be handed out, leaving out anything that waits for a decision.
     #countComing(sequence: SequenceState): number {
         if (this.#isPreparing(sequence)) return this.#frames.length;
         if (!this.#isRunningFrames(sequence)) return 0;
-        const open = Object.values(sequence.frames).filter(({step, status}) => step <= this.#captureStep && status === 'ready');
+        const open = Object.values(sequence.frames).filter(({step, status}) => step <= this.#executeStep && status === 'ready');
         return this.#frames.length - sequence.nextFrame + open.length;
     }
 
@@ -470,7 +483,7 @@ export class JobPlan {
             machine: machine === undefined ? (chain?.failure?.machine ?? null) : this.state.machines[machine],
             startedAt: toDate(startedAt),
             finishedAt: toDate(finishedAt ?? (state === 'suspended' ? chain?.failure?.failedAt : undefined)),
-            outputPath: step.kind === 'capture' ? `${this.#sequencePath(sequence!)}/${this.#fileName(sequence!, frame!)}` : null,
+            outputPath: step.kind === 'execute' ? `${this.#sequencePath(sequence!)}/${this.#fileName(sequence!, frame!)}` : null,
             waitingFor: null,
         };
     }
@@ -512,9 +525,9 @@ export class JobPlan {
         const isCurrent = chain?.step === position;
         let state: TaskState = 'waiting';
         if (chain && position < chain.step) {
-            const captureWasSkipped =
-                frame !== undefined && position > this.#captureStep && this.#skipped.has(this.#idFor(this.#frameSteps[this.#captureStep], sequence, frame));
-            state = captureWasSkipped || this.#skipped.has(id) ? 'skipped' : 'done';
+            const executeWasSkipped =
+                frame !== undefined && position > this.#executeStep && this.#skipped.has(this.#idFor(this.#frameSteps[this.#executeStep], sequence, frame));
+            state = executeWasSkipped || this.#skipped.has(id) ? 'skipped' : 'done';
         } else if (isCurrent && chain.status !== 'ready') {
             state = chain.status === 'active' ? 'queued' : 'suspended';
         }

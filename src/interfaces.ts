@@ -1,10 +1,10 @@
+import type {Tag} from './jobs/types';
+
 export type Frame = number;
-export type CaptureType = 'capture' | 'captureHeavy';
-export type JobType = CaptureType | 'script';
 
 export interface RenderFrame {
     uuid: string;
-    captureType: CaptureType;
+    tag: Tag;
     seed: string;
     url: string;
     width: number;

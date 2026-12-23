@@ -1,5 +1,5 @@
 {
-    "default": {"capture": 1, "captureHeavy": 0, "script": 2},
-    "HeavyGPU": {"capture": 0, "captureHeavy": 1, "script": 0},
-    "Scripts": {"capture": 0, "captureHeavy": 0, "script": 4}
+    "default": {"execute": ["general"], "script": 2},
+    "Dedicated": {"execute": ["dedicated", "general"], "script": 2},
+    "Scripts": {"execute": [], "script": 4}
 }

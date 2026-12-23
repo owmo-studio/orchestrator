@@ -32,7 +32,7 @@ test('submit lists every mistake in a job file before it connects', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'owmo-submit-test-'));
     after(() => fs.rmSync(root, {recursive: true, force: true}));
     const file = path.join(root, 'job.json');
-    fs.writeFileSync(file, JSON.stringify({format: 1, ...defineJob({width: 0}), poolSize: 20}));
+    fs.writeFileSync(file, JSON.stringify({format: 2, ...defineJob({width: 0}), poolSize: 20}));
     const {status, stdout, stderr} = submit(['--file', file, '--yes'], {TEMPORAL_ADDRESS: 'localhost:1'});
     assert.equal(status, 1);
     assert.equal(stdout, '');

@@ -14,26 +14,27 @@ import {
 } from '@temporalio/workflow';
 import type * as activities from '../activities';
 import {
-    CAPTURE_TIMEOUT,
     DRIVE_MISSING,
+    EXECUTE_TIMEOUT,
     HEARTBEAT_TIMEOUT,
-    JOB_TASK_QUEUES,
     MAX_RUNS,
     RETRY_DELAY,
     SCRIPT_TIMEOUT,
+    TASK_QUEUE_SCRIPT,
     TASK_QUEUE_SETUP,
+    WORKER_BUSY,
     WORKER_STOPPED,
 } from '../constants';
 import type {RenderFrame, ScriptExec, TaskOrigin} from '../interfaces';
 import {releaseRequested, taskEnded, taskFailed, type TaskEnded} from '../jobs/messages';
 import {getMachineFromIdentity} from '../common/identity';
-import type {JobFile, TaskFailure, TaskResult} from '../jobs/types';
+import {getExecuteQueue, type JobFile, type TaskFailure, type TaskResult} from '../jobs/types';
 import {isHistoryLong} from './history';
 
 const FIRST_DRIVE_DELAY_MS = 5000;
 const MAX_DRIVE_DELAY_MS = 60_000;
 
-export type Work = {kind: 'setup'; params: {path: string; jobFile?: JobFile}} | {kind: 'script'; params: ScriptExec} | {kind: 'capture'; params: RenderFrame};
+export type Work = {kind: 'setup'; params: {path: string; jobFile?: JobFile}} | {kind: 'script'; params: ScriptExec} | {kind: 'execute'; params: RenderFrame};
 
 export interface TaskInput {
     jobId: string;
@@ -81,7 +82,7 @@ export async function task(input: TaskInput): Promise<void> {
             } catch (err) {
                 if (isCancellation(err)) throw err;
                 const type = getFailureType(err);
-                if (type === WORKER_STOPPED) continue;
+                if (type === WORKER_STOPPED || type === WORKER_BUSY) continue;
                 const failure = describeFailure(err);
                 if (type === DRIVE_MISSING) {
                     handedBack++;
@@ -122,13 +123,13 @@ async function run(work: Work, priorityKey: number, origin: TaskOrigin): Promise
         });
         result = await makeOutputDirectory(work.params, origin);
     } else if (work.kind === 'script') {
-        const {executeScript} = proxyActivities<typeof activities>({...options, taskQueue: JOB_TASK_QUEUES.script});
+        const {executeScript} = proxyActivities<typeof activities>({...options, taskQueue: TASK_QUEUE_SCRIPT});
         result = await executeScript(work.params, origin);
     } else {
         const {snapshotCanvasArchiveDownloads} = proxyActivities<typeof activities>({
             ...options,
-            taskQueue: JOB_TASK_QUEUES[work.params.captureType],
-            startToCloseTimeout: CAPTURE_TIMEOUT,
+            taskQueue: getExecuteQueue(work.params.tag),
+            startToCloseTimeout: EXECUTE_TIMEOUT,
         });
         result = await snapshotCanvasArchiveDownloads(work.params, origin);
     }

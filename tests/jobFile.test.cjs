@@ -19,17 +19,17 @@ function problemsOf(run) {
     return [];
 }
 
-const file = (overrides = {}) => ({format: 1, ...defineJob(overrides)});
+const file = (overrides = {}) => ({format: 2, ...defineJob(overrides)});
 
 test('a job file gives the same job again once it is saved and read', () => {
     const definition = defineJob({
         priority: 'high',
-        captureType: 'captureHeavy',
+        tag: 'dedicated',
         frameTimeLimitMinutes: 90,
         scripts: {work: {pre: [script('a')]}, sequence: {post: [{...script('b'), args: ['mp4', '20']}]}, frame: {}},
     });
     const saved = path.join(root, 'job.json');
-    fs.writeFileSync(saved, JSON.stringify({format: 1, ...checkJob(definition)}));
+    fs.writeFileSync(saved, JSON.stringify({format: 2, ...checkJob(definition)}));
     assert.deepEqual(readJobFile(saved), definition);
     assert.deepEqual(checkJob(definition), definition);
 });
@@ -37,7 +37,7 @@ test('a job file gives the same job again once it is saved and read', () => {
 test('a short job file gets the usual settings', () => {
     const {name, outputPath, seeds, width, height} = defineJob();
     const job = checkJobFile({
-        format: 1,
+        format: 2,
         name,
         outputPath: `${outputPath}/`,
         seeds,
@@ -49,7 +49,7 @@ test('a short job file gets the usual settings', () => {
     assert.deepEqual(job, {
         name,
         priority: 'normal',
-        captureType: 'capture',
+        tag: 'general',
         outputPath,
         seeds,
         sequence: {frames: '0-1200', fps: 29.97, padding: 4, perSeedDirectory: true},
@@ -78,7 +78,7 @@ test('every mistake is listed at once, and each only once', () => {
             sequence: {frames: '9-2', fps: 0, padding: 'x', colour: 'red'},
             width: 1.5,
             height: '480',
-            frameTimeLimitMinutes: 481,
+            frameTimeLimitMinutes: 1440,
             renderer: {type: 'blender', url: 'art.test'},
             scripts: {work: {post: [{path: path.join(root, 'none.sh')}, {path: 'relative.sh'}, {args: [1]}]}, job: {}},
         }),
@@ -91,7 +91,7 @@ test('every mistake is listed at once, and each only once', () => {
         '"priority" must be "urgent" or "high" or "normal" or "low"',
         '"width" must be a whole number, 1 or more',
         '"height" must be a whole number, 1 or more',
-        '"frameTimeLimitMinutes" can be up to 480 for "capture"',
+        '"frameTimeLimitMinutes" can be up to 1439',
         '"renderer.type" must be "browser"',
         '"renderer.url" must be a web address that starts with http:// or https://',
         'Seeds can have only letters, numbers and _, unlike "b/c"',
@@ -127,19 +127,26 @@ test('a missing group or list is one problem, not one for each setting inside it
     );
 });
 
-test('time limits follow the type of capture', () => {
-    assert.deepEqual(
-        problemsOf(() => checkJob(defineJob({frameTimeLimitMinutes: 480}))),
-        [],
-    );
-    assert.deepEqual(
-        problemsOf(() => checkJob(defineJob({captureType: 'captureHeavy', frameTimeLimitMinutes: 481}))),
-        [],
-    );
-    assert.equal(problemsOf(() => checkJob(defineJob({captureType: 'captureHeavy', frameTimeLimitMinutes: 1440}))).length, 1);
+test('a job of either tag can allow almost a day for each frame', () => {
+    for (const tag of ['general', 'dedicated']) {
+        const {frameTimeLimitMinutes} = checkJob(defineJob({tag, frameTimeLimitMinutes: 1439}));
+        assert.equal(frameTimeLimitMinutes, 1439);
+        assert.equal(problemsOf(() => checkJob(defineJob({tag, frameTimeLimitMinutes: 1440}))).length, 1);
+    }
     assert.equal(problemsOf(() => checkJob(defineJob({frameTimeLimitMinutes: 0}))).length, 1);
-    // The limit isn't known until the type is.
-    assert.equal(problemsOf(() => checkJob(defineJob({captureType: 'heavy', frameTimeLimitMinutes: 900}))).length, 1);
+});
+
+test('a job file from before tags still works', () => {
+    const {tag, ...old} = defineJob();
+    assert.equal(tag, 'general');
+    assert.equal(checkJobFile({format: 1, ...old}).tag, 'general');
+    assert.equal(checkJobFile({format: 1, ...old, captureType: 'capture'}).tag, 'general');
+    assert.equal(checkJobFile({format: 1, ...old, captureType: 'captureHeavy'}).tag, 'dedicated');
+    assert.deepEqual(
+        problemsOf(() => checkJobFile({format: 1, ...old, captureType: 'huge'})),
+        ['"tag" must be "general" or "dedicated"'],
+    );
+    assert.match(problemsOf(() => checkJobFile({format: 2, ...old, captureType: 'capture'})).join(), /"captureType" is not a job setting/);
 });
 
 test('jobs that are too large are refused', () => {
@@ -217,7 +224,7 @@ test('files that are not job files, or are from a newer version, are refused cle
     );
     assert.deepEqual(
         problemsOf(() => readJobFile(write(JSON.stringify(defineJob({width: 0}))))),
-        ['"format" must be 1', '"width" must be a whole number, 1 or more'],
+        ['"format" must be 2', '"width" must be a whole number, 1 or more'],
     );
-    assert.match(problemsOf(() => readJobFile(write(JSON.stringify({...file(), format: 2})))).join(), /format 2 is newer than this Orchestrator understands/);
+    assert.match(problemsOf(() => readJobFile(write(JSON.stringify({...file(), format: 3})))).join(), /format 3 is newer than this Orchestrator understands/);
 });

@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const {setImmediate: flush} = require('node:timers/promises');
 const {CancelledFailure, Context} = require('@temporalio/activity');
 const JSZip = require('jszip');
-const {RENDER_TIMEOUT_MS} = require('../src/constants');
+const {MAX_RENDER_DURATION_MS} = require('../src/constants');
 const {Chrome} = require('../src/capture/chrome');
 const {WorkerRun} = require('../src/workers/workerRun');
 const {snapshotCanvasArchiveDownloads} = require('../src/activities/snapshotCanvasArchiveDownloads');
@@ -128,7 +128,7 @@ function fixture(t, onNavigate = () => {}) {
                 url: main.window.origin,
                 seed: 'seed',
                 uuid: 'test',
-                captureType: 'capture',
+                tag: 'general',
                 width: 640,
                 height: 480,
                 devicePixelRatio: 1,
@@ -436,13 +436,13 @@ test('download timeout after done skips capture and closes the page', async t =>
 });
 
 const HOUR = 60 * 60 * 1000;
-for (const [captureType, limit] of [
-    ['capture', 8 * HOUR],
-    ['captureHeavy', RENDER_TIMEOUT_MS],
+for (const [name, timeout, limit] of [
+    ["the job's", 8 * HOUR, 8 * HOUR],
+    ['the longest', 48 * HOUR, MAX_RENDER_DURATION_MS],
 ]) {
-    test(`${captureType} stops at its own render limit`, async t => {
+    test(`a frame stops at ${name} render limit`, async t => {
         const f = fixture(t);
-        const result = f.start({captureType, timeout: RENDER_TIMEOUT_MS});
+        const result = f.start({timeout});
         let settled = false;
         const rejection = assert.rejects(result, new RegExp(`exceeded render timeout of ${limit}ms`)).then(() => {
             settled = true;

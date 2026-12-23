@@ -3,12 +3,10 @@ import {styleText} from 'util';
 import type {Environment} from '../common/environment';
 import {capitalize, formatFields} from '../common/text';
 import {VERSION} from '../common/version';
-import type {JobType} from '../interfaces';
-import type {Profile} from './profiles';
+import type {WorkerLimits} from '../jobs/types';
 
 const RELEASE_BRANCH = 'main';
 const GIT_TIMEOUT_MS = 2000;
-const JOB_TYPE_NAMES: Record<JobType, string> = {capture: 'capture', captureHeavy: 'heavy capture', script: 'script'};
 
 export interface CodeState {
     // Undefined when no branch is checked out.
@@ -19,7 +17,7 @@ export interface CodeState {
 interface Params {
     title: string;
     environment: Environment;
-    profile: Profile;
+    profile: WorkerLimits;
     server?: string;
     outputRoot?: string;
     code?: CodeState;
@@ -67,9 +65,7 @@ function describeUnreleased({branch, isChanged}: CodeState): string | undefined 
     return isChanged ? 'this code has uncommitted changes' : undefined;
 }
 
-function describeLimits(profile: Profile): string {
-    const limits = (Object.keys(JOB_TYPE_NAMES) as Array<JobType>)
-        .filter(jobType => profile[jobType] > 0)
-        .map(jobType => `${profile[jobType]} ${JOB_TYPE_NAMES[jobType]}${profile[jobType] === 1 ? '' : 's'}`);
+function describeLimits({execute, script}: WorkerLimits): string {
+    const limits = [...(execute.length > 0 ? [`1 ${execute.join(' or ')} task`] : []), ...(script > 0 ? [`${script} script${script === 1 ? '' : 's'}`] : [])];
     return `${limits.join(' and ')} at a time`;
 }
