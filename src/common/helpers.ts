@@ -84,10 +84,7 @@ export function assertDirectoryWritable(dirPath: string): void {
         throw new Error(`Output path unavailable: ${dirPath} is not a directory`);
     }
 
-    const probePath = path.join(
-        dirPath,
-        `.orchestrator-write-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`,
-    );
+    const probePath = path.join(dirPath, `.orchestrator-write-test-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`);
 
     try {
         fs.writeFileSync(probePath, 'ok');

@@ -335,7 +335,10 @@ export class BrowserManager {
                     logProcessEvent({event: 'browser.shutdown.already_closed', data: {browserPid: this.instance.pid, message: err.message}});
                 } else {
                     console.error('Error closing browser:', err);
-                    logProcessEvent({event: 'browser.shutdown.close_error', data: {browserPid: this.instance.pid, error: err instanceof Error ? err.message : String(err)}});
+                    logProcessEvent({
+                        event: 'browser.shutdown.close_error',
+                        data: {browserPid: this.instance.pid, error: err instanceof Error ? err.message : String(err)},
+                    });
                 }
             } finally {
                 this.instance.browser = null;
