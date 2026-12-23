@@ -20,6 +20,8 @@ test('a drive that hangs holds up only the jobs that need it, and never the work
     const options = ['--require', path.join(__dirname, 'helpers/fakeDrive.cjs')];
     const {worker, exited, output} = await f.startWorker(drive.env, options);
     const find = async () => (await f.orchestrator.listWorkers()).find(entry => entry.pid === worker.pid);
+    // A question about a job fails if no worker answers it in time.
+    await until(() => output().includes('Ready for work.'), START_TIMEOUT_MS);
     const away = await f.submitUnchecked({name: 'away', outputPath: `${drive.path}/away`});
     const here = await f.submit({name: 'here'});
     await until(async () => (await away.view()).failing[0]?.error?.includes('is not connected'), START_TIMEOUT_MS);
