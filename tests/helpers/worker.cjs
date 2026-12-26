@@ -18,7 +18,11 @@ function workerLab(t, server) {
         fs.rmSync(root, {recursive: true, force: true});
     });
     const scriptPath = path.join(root, 'script.sh');
-    fs.writeFileSync(scriptPath, `cd "$EXEC_DIR"\necho $$ >> started\nuntil [ -f finish ]; do sleep 0.1; done\necho done >> finished\n`);
+    // It also ends once its folder is removed, so a test that stops its worker by force leaves nothing running.
+    fs.writeFileSync(
+        scriptPath,
+        `cd "$EXEC_DIR"\necho $$ >> started\nuntil [ -f finish ] || [ ! -d "$EXEC_DIR" ]; do sleep 0.1; done\necho done >> finished\n`,
+    );
     const read = name => (fs.existsSync(path.join(root, name)) ? fs.readFileSync(path.join(root, name), 'utf8').trim().split('\n') : []);
 
     async function startWorker(env = {}, nodeOptions = []) {

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+Works together with 0.17.0, so machines can update one at a time.
+
+- Commands close at once when `TEMPORAL_ADDRESS` is a name, such as `my-server.local:7233`. Before, they could stay open for more than a minute after they were done.
+- The tests no longer leave scripts running.
+
 ## 0.17.0 — 2026-12-23
 
 Update every machine together, because workers write `job.json`.
