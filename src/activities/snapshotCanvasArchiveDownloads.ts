@@ -1,5 +1,5 @@
 import * as activity from '@temporalio/activity';
-import type {ConsoleMessage, Protocol} from 'puppeteer';
+import type {ConsoleMessage, HTTPResponse, Protocol} from 'puppeteer';
 import fs from 'fs';
 import path from 'path';
 import {MAX_RENDER_DURATION_MS} from '../constants';
@@ -24,6 +24,8 @@ interface Output {
 const HEARTBEAT_INTERVAL_MS = 5000;
 // Chrome usually takes milliseconds, but a busy machine can take much longer.
 const DOWNLOAD_START_TIMEOUT_MS = 30_000;
+// A page's server that has gone away can leave a connection open without ever answering.
+const ANSWER_TIMEOUT_MS = 2 * 60 * 1000;
 
 type TerminalStatus = {type: 'status'; data: 'done' | 'cancelled'} | {type: 'status'; data: 'error'; message: string};
 
@@ -166,6 +168,7 @@ async function render(params: RenderFrame, directory: string, signal: AbortSigna
     signal.addEventListener('abort', onAbort, {once: true});
     const deadline = setTimeout(() => interrupt(timeoutError()), duration);
 
+    let answerTimer: NodeJS.Timeout | undefined;
     let announcementTimer: NodeJS.Timeout | undefined;
     function allowDownloadAnnouncements(ms: number) {
         return wait(
@@ -226,7 +229,13 @@ async function render(params: RenderFrame, directory: string, signal: AbortSigna
         page.on('console', message => showConsole(message, log));
         await wait('setCacheEnabled', () => page.setCacheEnabled(false));
         await wait('setViewport', () => page.setViewport({width: params.width, height: params.height, deviceScaleFactor: 1}));
+        // Only the first answer has this limit, because artwork can render for hours before the page counts as loaded.
+        answerTimer = setTimeout(() => interrupt(new Error(`The page didn't answer within ${ANSWER_TIMEOUT_MS / 60_000} minutes`)), ANSWER_TIMEOUT_MS);
+        page.on('response', (answer: HTTPResponse) => {
+            if (answer.request().isNavigationRequest() && answer.frame() === page.mainFrame()) clearTimeout(answerTimer);
+        });
         const response = await wait('goto', () => page.goto(url, {timeout: 0, waitUntil: 'domcontentloaded'}));
+        clearTimeout(answerTimer);
         // An error page never reports that it's done.
         if (response && response.status() >= 400) throw new Error(`The page answered with HTTP ${response.status()} ${response.statusText()}`.trimEnd());
 
@@ -284,6 +293,7 @@ async function render(params: RenderFrame, directory: string, signal: AbortSigna
         throw failure ?? err;
     } finally {
         clearTimeout(deadline);
+        clearTimeout(answerTimer);
         clearTimeout(announcementTimer);
         signal.removeEventListener('abort', onAbort);
         try {

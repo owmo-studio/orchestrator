@@ -436,6 +436,53 @@ test('download timeout after done skips capture and closes the page', async t =>
 });
 
 const HOUR = 60 * 60 * 1000;
+const ANSWER_LIMIT = 2 * 60 * 1000;
+
+// Leaves the page loading, and returns a function that sends the first part of an answer.
+function holdLoading(f) {
+    const load = f.page.goto;
+    const mainFrame = {};
+    f.page.mainFrame = () => mainFrame;
+    f.page.goto = async url => {
+        await load(url);
+        return new Promise(() => {});
+    };
+    return ({isNavigation = true, frame = mainFrame} = {}) =>
+        f.page.emit('response', {request: () => ({isNavigationRequest: () => isNavigation}), frame: () => frame});
+}
+
+test('a page that never answers fails its frame after 2 minutes', async t => {
+    const f = fixture(t);
+    const answer = holdLoading(f);
+    let settled = false;
+    const rejection = assert.rejects(f.start({timeout: HOUR}), /The page didn't answer within 2 minutes/).then(() => {
+        settled = true;
+    });
+    await f.untilLoaded();
+    answer({frame: {}});
+    answer({isNavigation: false});
+    await f.tick(ANSWER_LIMIT - 1);
+    assert.equal(settled, false);
+    await f.tick(1);
+    await rejection;
+    f.assertCleanup();
+    f.assertNoOutput();
+});
+
+test('a page that has answered can take until the render limit to load', async t => {
+    const f = fixture(t);
+    const answer = holdLoading(f);
+    const rejection = assert.rejects(f.start({timeout: HOUR}), /goto exceeded render timeout/);
+    await f.untilLoaded();
+    await f.tick(ANSWER_LIMIT - 1);
+    answer();
+    await f.tick(HOUR - ANSWER_LIMIT);
+    assert.equal(f.state.closes, 0);
+    await f.tick(1);
+    await rejection;
+    f.assertCleanup();
+});
+
 for (const [name, timeout, limit] of [
     ["the job's", 8 * HOUR, 8 * HOUR],
     ['the longest', 48 * HOUR, MAX_RENDER_DURATION_MS],
