@@ -233,7 +233,7 @@ The job needs attention until then. `npm run jobs -- view <job>` shows each fail
 
 A job with nothing left to do is done, even if some of it was skipped. Once 100 of a job's tasks are failing, the job itself is probably at fault, so it starts nothing new until some of them work or are skipped.
 
-A page that answers with an error, such as 404 or 503, fails its frame straight away. A machine that crashes or loses contact counts as a failure. Stopping a worker doesn't.
+A page that answers with an error, such as 404 or 503, fails its frame straight away. One that hasn't started to answer after 2 minutes fails it too. A machine that crashes or loses contact counts as a failure. Stopping a worker doesn't.
 
 ### What runs next
 
