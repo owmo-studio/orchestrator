@@ -157,11 +157,62 @@ test('works with the keyboard and with the search field, on several jobs', async
     await ui.page.getByRole('treegrid').press('ArrowLeft');
     await ui.row('Sequence 1').waitFor({state: 'detached'});
 
+    const names = async () => (await ui.page.locator('[role=row][id][aria-level="1"]').allTextContents()).map(text => text.match(/One|Two|Three/)[0]);
+    const heading = ui.page.getByRole('columnheader', {name: 'Job'});
+    assert.equal(await ui.row('One').getByText('project', {exact: true}).count(), 1);
+    await heading.getByRole('button').click();
+    await waitFor(async () => (await names()).join() === 'One,Three,Two', 'jobs from A to Z');
+    await heading.getByRole('button').click();
+    await waitFor(async () => (await names()).join() === 'Two,Three,One', 'jobs from Z to A');
+    assert.equal(await heading.getAttribute('aria-sort'), 'descending');
+    await heading.getByRole('button').click();
+    await waitFor(async () => (await heading.getAttribute('aria-sort')) === 'none', 'the usual order');
+
     await ui.page.getByRole('searchbox').fill('thr');
     await ui.row('One').waitFor({state: 'detached'});
     assert.equal(await isRow('Three'), 1);
     await ui.page.getByRole('searchbox').fill('');
     assert.equal(ids.length, 3);
+});
+
+test('filters the jobs, says that some are hidden, and never changes those', async t => {
+    const hold = gate();
+    await finish(t, hold.open);
+    lab.run = () => hold.opened;
+    const folder = name => path.join(makeFolder(name), 'job');
+    await submit({name: 'Red', priority: 'urgent', outputPath: folder('coral')});
+    const hidden = await submit({name: 'Green', outputPath: folder('moss')});
+    await submit({name: 'Blue', priority: 'urgent', outputPath: folder('moss')});
+    for (const name of ['Red', 'Green', 'Blue']) await ui.row(name).waitFor();
+    // Selects everything before some of it is hidden.
+    await ui.row('Red').click();
+    await ui.page.getByRole('treegrid').press('Shift+ArrowDown');
+    await ui.page.getByRole('treegrid').press('Shift+ArrowDown');
+    assert.equal(await ui.page.locator('[role=row][aria-selected=true]').count(), 3);
+
+    const filters = ui.page.getByRole('group', {name: 'Filters'});
+    await filters.getByRole('button', {name: 'Priority'}).click();
+    await filters.getByRole('checkbox', {name: 'Urgent'}).check();
+    await ui.row('Green').waitFor({state: 'detached'});
+    await ui.page.getByText('Showing 2 of 3 jobs').waitFor();
+    assert.equal(await ui.page.locator('[role=row][aria-selected=true]').count(), 0);
+    await ui.page.keyboard.press('Escape');
+
+    await ui.row('Red').click();
+    await ui.page.getByRole('treegrid').press('Shift+ArrowDown');
+    assert.ok((await ui.openMenu('Red')).includes('Pause 2 jobs'));
+    await ui.pick('Pause 2 jobs');
+    await waitFor(async () => (await lab.orchestrator.listJobs()).filter(({paused}) => paused).length === 2, 'two paused jobs');
+    assert.equal((await getJob(hidden)).paused, false);
+
+    await filters.getByRole('button', {name: 'Project'}).click();
+    await filters.getByRole('checkbox', {name: 'moss'}).check();
+    await ui.row('Red').waitFor({state: 'detached'});
+    assert.equal(await isRow('Blue'), 1);
+    await ui.page.keyboard.press('Escape');
+    await ui.page.getByRole('button', {name: 'Show all'}).click();
+    for (const name of ['Red', 'Green', 'Blue']) await ui.row(name).waitFor();
+    assert.equal(await ui.page.getByText(/^Showing/).count(), 0);
 });
 
 test('draws only the rows in view of a long list', async t => {

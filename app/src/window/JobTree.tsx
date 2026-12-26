@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState, type KeyboardEvent, type MouseEvent} from 'react';
 import type {FrameCounts, JobSummary} from '../../../src/client';
 import {selectOne, selectRange, toggle, type Selected} from './selection';
+import type {Column, Sort} from './sort';
 import {StateLabel} from './StateLabel';
 import type {Row} from './tree';
 
@@ -8,7 +9,8 @@ const ROW_HEIGHT = 30;
 const HEADER_HEIGHT = 28;
 // Rows drawn above and below what is in view.
 const MARGIN = 10;
-const COLUMNS = 'grid grid-cols-[minmax(190px,42fr)_minmax(126px,16fr)_minmax(120px,20fr)_minmax(60px,8fr)_minmax(84px,11fr)_36px] items-center';
+const COLUMNS =
+    'grid grid-cols-[minmax(176px,36fr)_minmax(84px,12fr)_minmax(126px,16fr)_minmax(120px,20fr)_minmax(74px,8fr)_minmax(84px,11fr)_36px] items-center';
 
 interface Props {
     rows: Array<Row>;
@@ -16,13 +18,15 @@ interface Props {
     open: ReadonlySet<string>;
     selected: Selected;
     timeTitle: string;
+    sort: Sort | null;
     empty: string;
+    onSort: (column: Column) => void;
     onOpen: (key: string, isOpen: boolean) => void;
     onSelect: (selected: Selected) => void;
     onMenu: (selected: Selected) => void;
 }
 
-export function JobTree({rows, jobs, open, selected, timeTitle, empty, onOpen, onSelect, onMenu}: Props) {
+export function JobTree({rows, jobs, open, selected, timeTitle, sort, empty, onSort, onOpen, onSelect, onMenu}: Props) {
     const ref = useRef<HTMLDivElement>(null);
     const [view, setView] = useState({top: 0, height: 900});
     useEffect(() => {
@@ -32,6 +36,14 @@ export function JobTree({rows, jobs, open, selected, timeTitle, empty, onOpen, o
         return () => observer.disconnect();
     }, []);
     const priorities = new Map(jobs.map(({id, priority}) => [id, priority]));
+    const columns: Array<[Column, string]> = [
+        ['name', 'Job'],
+        ['project', 'Project'],
+        ['status', 'Status'],
+        ['progress', 'Progress'],
+        ['priority', 'Priority'],
+        ['time', timeTitle],
+    ];
     const choices = rows.filter(({kind}) => kind !== 'message');
     const order = choices.map(({key}) => key);
     // A long sequence can have thousands of rows, so only the ones in view are drawn.
@@ -87,11 +99,22 @@ export function JobTree({rows, jobs, open, selected, timeTitle, empty, onOpen, o
                 className={`${COLUMNS} sticky top-0 z-10 border-b border-white/10 bg-[#1b1e24] text-[11px] font-medium text-zinc-400`}
                 style={{height: HEADER_HEIGHT}}
             >
-                {['Job', 'Status', 'Progress', 'Priority', timeTitle].map((title, i) => (
-                    <span key={title} role="columnheader" className={i === 0 ? 'pl-4' : 'px-2'}>
-                        {title}
-                    </span>
-                ))}
+                {columns.map(([column, title], i) => {
+                    const order = sort?.column === column ? sort.order : undefined;
+                    return (
+                        <span key={column} role="columnheader" aria-sort={order ?? 'none'} className="h-full min-w-0">
+                            <button
+                                type="button"
+                                tabIndex={-1}
+                                className={`flex h-full w-full items-center gap-1 hover:text-white ${i === 0 ? 'pl-4' : 'px-2'} ${order ? 'text-white' : ''}`}
+                                onClick={() => onSort(column)}
+                            >
+                                <span className="truncate">{title}</span>
+                                {order && <span aria-hidden>{order === 'ascending' ? '↑' : '↓'}</span>}
+                            </button>
+                        </span>
+                    );
+                })}
                 <span role="columnheader" aria-label="Actions" />
             </div>
             {rows.length === 0 && <p className="mt-16 text-center text-zinc-400">{empty}</p>}
@@ -191,6 +214,9 @@ function TreeRow({row, top, priority, isOpen, isSelected, onOpen, onChoose, onMe
                     {row.name}
                 </span>
                 <span className="ml-2 min-w-0 flex-shrink truncate text-[11px] text-zinc-400">{row.hint}</span>
+            </span>
+            <span role="gridcell" className="truncate px-2 text-zinc-300" title={row.project}>
+                {row.project}
             </span>
             <span role="gridcell" className="truncate px-2">
                 {row.state && <StateLabel state={row.state} />}

@@ -164,7 +164,9 @@ Right-click a row to change it. Select several with Shift or Command to change t
 - Skipping and cancelling ask first, because both are final.
 - Pausing a job and changing its priority also [flush the queue](#what-runs-next), so the change counts from the next task.
 - Changes and details need a running worker, like `npm run jobs`. The list of jobs doesn't.
-- "Time left" is a guess from the last 20 frames and the workers that are on the job now.
+- Project, Status and Priority at the top choose which jobs show. A line above the list says when some are hidden. Changes never reach those.
+- Click a column heading to sort by it, again to turn it around, and once more for the order the jobs run in.
+- "Time left" is the number of frames left, times how long the last 20 took on average, shared by the workers on the job now. It doesn't count time spent waiting behind other jobs, or scripts.
 
 To keep it in your Applications folder, run `npm run app:package` and open the `.dmg` in `app/release`. That app asks for the production server's address when it first opens. Apple hasn't signed it, so build it on the Mac that uses it.
 

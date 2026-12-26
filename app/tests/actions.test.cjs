@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {buildMenu, describeSelection} = require('../src/window/actions');
-const {buildRows} = require('../src/window/tree');
+const {buildRows, describeJobs} = require('../src/window/tree');
 const {counts, makeDetails, makeJob, makeTask, NOW} = require('./data.cjs');
 
 const failing = [2, 3].map(frame => makeTask({frame, state: 'failing', error: 'broken'}));
@@ -12,7 +12,7 @@ const finished = makeJob({id: 'j3', name: 'Old', status: 'done', finishedAt: NOW
 const jobs = [job, second, finished];
 const tasks = [done, ...failing];
 const data = {j1: {details: makeDetails(job, {failing}), lists: {job: {list: {tasks: [], total: 0}}, 1: {list: {tasks, total: 3}}}}};
-const rows = buildRows({jobs, data, workers: [], open: new Set(['j1', 'j1/1']), now: NOW});
+const rows = buildRows(describeJobs({jobs, data, workers: [], now: NOW}), {data, open: new Set(['j1', 'j1/1']), now: NOW});
 const select = (...names) =>
     describeSelection(
         names.map(name => rows.find(row => row.name === name)),

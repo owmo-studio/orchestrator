@@ -32,7 +32,7 @@ function OneRow({row, job, data}: {row: Row; job: JobSummary; data: JobData | un
     const image = isJob ? data?.recent?.latestPath : findPath(row, job, data);
     return (
         <>
-            <Heading title={row.name} text={isJob ? row.hint : [job.name, row.hint].filter(Boolean).join(', ')} />
+            <Heading title={row.name} text={isJob ? row.project! : [job.name, row.hint].filter(Boolean).join(', ')} />
             <Errors tasks={failing} />
             {image?.endsWith('.png') && <Preview path={image} />}
             {row.kind === 'sequence' && <FrameMap tasks={data?.lists[`${row.sequence}`]?.list?.tasks ?? []} />}

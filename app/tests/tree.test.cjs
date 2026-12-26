@@ -1,9 +1,10 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {buildRows} = require('../src/window/tree');
+const {buildRows, describeJobs} = require('../src/window/tree');
 const {counts, makeDetails, makeJob, makeTask, NOW, secondsAgo} = require('./data.cjs');
 
-const build = ({jobs = [makeJob()], data = {}, workers = [], open = []}) => buildRows({jobs, data, workers, open: new Set(open), now: NOW});
+const build = ({jobs = [makeJob()], data = {}, workers = [], open = []}) =>
+    buildRows(describeJobs({jobs, data, workers, now: NOW}), {data, open: new Set(open), now: NOW});
 const show = rows => rows.map(({level, name, state, note}) => [level, name, state ?? '', note].join('|'));
 const lists = tasks => ({lists: {job: {list: {tasks: [], total: 0}}, 1: {list: {tasks, total: tasks.length}}}});
 
@@ -35,7 +36,7 @@ test('frames in a row with the same state share a line, but what fails or runs h
     const data = {j1: {details: makeDetails(job, {failing, active: [running]}), ...lists([...done, ...failing, running, ...waiting, script])}};
     const rows = build({data, open: ['j1', 'j1/1']});
     assert.deepEqual(show(rows), [
-        '0|Study|rendering|',
+        '0|Study|waiting|',
         '1|Sequence 1|rendering|',
         '2|Frames 1–2|done|',
         '2|Frame 3|failing|Tries again in 1 m 30 s',

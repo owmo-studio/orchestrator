@@ -5,12 +5,15 @@ import {buildMenu, describeSelection, type Selection} from './actions';
 import {api, messageOf} from './api';
 import {Details} from './Details';
 import {Dialog, DialogList} from './Dialog';
-import {getProject, plural} from './format';
+import {plural} from './format';
+import {filterJobs, NO_FILTERS, type Filters} from './filter';
+import {FilterMenus} from './FilterMenus';
 import {JobLoader, type Wanted} from './jobLoader';
 import {JobTree} from './JobTree';
 import {NOTHING, type Selected} from './selection';
+import {nextSort, sortJobs, type Sort} from './sort';
 import {ServerDialog} from './ServerDialog';
-import {buildRows, type JobData} from './tree';
+import {buildRows, describeJobs, type JobData} from './tree';
 import {usePoll} from './usePoll';
 import {Workers} from './Workers';
 
@@ -26,6 +29,8 @@ export function App({connection, onConnection}: {connection: Connection; onConne
     const [query, setQuery] = useState('');
     const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
     const [selected, setSelected] = useState<Selected>(NOTHING);
+    const [sorts, setSorts] = useState<Partial<Record<View, Sort | null>>>({});
+    const [allFilters, setAllFilters] = useState<Partial<Record<View, Filters>>>({});
     const [question, setQuestion] = useState<Question>();
     const [notice, setNotice] = useState<string>();
     const [isBusy, setIsBusy] = useState(false);
@@ -44,18 +49,19 @@ export function App({connection, onConnection}: {connection: Connection; onConne
     const workers = polledWorkers.value;
     // Right after switching, the answer is still for the other tab.
     const jobs = useMemo(() => (polledJobs.value?.isFinished === isFinished ? polledJobs.value.jobs : undefined), [polledJobs.value, isFinished]);
-    const shownJobs = useMemo(
-        () => (jobs ?? []).filter(({name, outputPath}) => `${name} ${getProject(outputPath)}`.toLowerCase().includes(query.trim().toLowerCase())),
-        [jobs, query],
-    );
     const now = useClock();
-    const rows = useMemo(() => buildRows({jobs: shownJobs, data, workers: workers ?? [], open, now}), [shownJobs, data, workers, open, now]);
+    const sort = sorts[view] ?? null;
+    const filters = allFilters[view] ?? NO_FILTERS;
+    const jobRows = useMemo(() => describeJobs({jobs: jobs ?? [], data, workers: workers ?? [], now}), [jobs, data, workers, now]);
+    const shown = useMemo(() => sortJobs(filterJobs(jobRows, filters, query), sort), [jobRows, filters, query, sort]);
+    const shownJobs = useMemo(() => shown.map(({job}) => job), [shown]);
+    const rows = useMemo(() => buildRows(shown, {data, open, now}), [shown, data, open, now]);
     const selectedRows = rows.filter(({key}) => selected.keys.has(key));
 
     const selectedJobs = [...new Set(selectedRows.map(({jobId}) => jobId))].join();
     useEffect(() => {
         const isInUse = new Set(selectedJobs.split(','));
-        const wanted = shownJobs
+        const wanted = (jobs ?? [])
             .map((job): Wanted => {
                 const isOpen = open.has(job.id);
                 const sequences = [...open].filter(key => key.startsWith(`${job.id}/`)).map(key => Number(key.slice(job.id.length + 1)));
@@ -64,9 +70,16 @@ export function App({connection, onConnection}: {connection: Connection; onConne
             // A job that only waits has nothing to load for its closed row.
             .filter(({job, needsDetails}) => needsDetails || job.status === 'running' || job.status === 'needs-attention');
         void loader.load(wanted);
-    }, [loader, shownJobs, open, selectedJobs]);
+    }, [loader, jobs, open, selectedJobs]);
 
     useEffect(() => window.orchestrator.onChangeServer(() => setIsChoosingServer(true)), []);
+
+    // A row that is hidden must not stay selected, or it would be again once it shows.
+    function filter(next: Filters, nextQuery = query) {
+        setAllFilters({...allFilters, [view]: next});
+        setQuery(nextQuery);
+        setSelected(NOTHING);
+    }
 
     function show(next: View) {
         setView(next);
@@ -138,6 +151,7 @@ export function App({connection, onConnection}: {connection: Connection; onConne
                     <span className="rounded bg-amber-400/15 px-2 py-0.5 text-xs font-medium text-amber-300">Test server</span>
                 )}
                 <span className="flex-1" />
+                {view !== 'workers' && <FilterMenus key={view} jobs={jobRows} filters={filters} onChange={filter} />}
                 {view !== 'workers' && (
                     <input
                         type="search"
@@ -145,12 +159,22 @@ export function App({connection, onConnection}: {connection: Connection; onConne
                         placeholder="Find a job or project"
                         className="field w-56"
                         value={query}
-                        onChange={event => setQuery(event.target.value)}
+                        onChange={event => filter(filters, event.target.value)}
                     />
                 )}
             </header>
             {error && <Banner text={`${error}. Trying again.${jobs ? ' What you see may be out of date.' : ''}`} />}
             {notice && <Banner text={notice} onClose={() => setNotice(undefined)} />}
+            {view !== 'workers' && shown.length < jobRows.length && (
+                <div className="flex flex-none items-center gap-3 border-b border-blue-400/30 bg-blue-500/10 px-4 py-1.5 text-xs text-blue-200">
+                    <span>
+                        Showing {shown.length} of {plural(jobRows.length, 'job')}
+                    </span>
+                    <button type="button" className="button" onClick={() => filter(NO_FILTERS, '')}>
+                        Show all
+                    </button>
+                </div>
+            )}
             <main className="flex min-h-0 flex-1">
                 {view === 'workers' ? (
                     <Workers workers={workers} jobs={jobs ?? []} now={now} />
@@ -162,7 +186,9 @@ export function App({connection, onConnection}: {connection: Connection; onConne
                             open={open}
                             selected={selected}
                             timeTitle={isFinished ? 'Finished' : 'Time left'}
-                            empty={describeEmpty(jobs, query, isFinished, Boolean(error))}
+                            sort={sort}
+                            onSort={column => setSorts({...sorts, [view]: nextSort(sort, column)})}
+                            empty={describeEmpty(jobs, isFinished, Boolean(error))}
                             onOpen={(key, isOpen) =>
                                 setOpen(last => {
                                     const next = new Set(last);
@@ -263,9 +289,9 @@ function Banner({text, onClose}: {text: string; onClose?: () => void}) {
     );
 }
 
-function describeEmpty(jobs: Array<JobSummary> | undefined, query: string, isFinished: boolean, hasError: boolean): string {
+function describeEmpty(jobs: Array<JobSummary> | undefined, isFinished: boolean, hasError: boolean): string {
     if (!jobs) return hasError ? '' : 'Loading…';
-    if (query && jobs.length > 0) return 'No jobs match.';
+    if (jobs.length > 0) return 'No jobs match.';
     return isFinished ? 'No jobs have finished yet.' : 'The queue is empty.';
 }
 

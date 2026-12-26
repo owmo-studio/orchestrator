@@ -37,6 +37,10 @@ export interface Row {
     sequence: number | null;
     name: string;
     hint: string;
+    // Only on a job.
+    project?: string;
+    // In milliseconds. Null when it isn't known.
+    timeLeft?: number | null;
     state?: RowState;
     frames?: FrameCounts;
     note: string;
@@ -46,25 +50,33 @@ export interface Row {
     tasks: Array<Task>;
 }
 
+// A job with its own row, before what is inside it is listed.
+export interface JobRow {
+    job: JobSummary;
+    row: Row;
+}
+
 interface Input {
     jobs: Array<JobSummary>;
     data: Record<string, JobData | undefined>;
     workers: Array<WorkerStatus>;
-    open: ReadonlySet<string>;
     now: Date;
 }
 
-export function buildRows({jobs, data, workers, open, now}: Input): Array<Row> {
-    return jobs.flatMap(job => {
-        const jobData = data[job.id];
+export function describeJobs({jobs, data, workers, now}: Input): Array<JobRow> {
+    return jobs.map(job => {
         const running = workers.flatMap(worker => worker.running).filter(({jobId}) => jobId === job.id).length;
-        const row = describeJob(job, jobData, running, now);
-        return open.has(row.key) ? [row, ...listInside(job, jobData, open, now)] : [row];
+        return {job, row: describeJob(job, data[job.id], running, now)};
     });
 }
 
+// Lists what is inside each open job below it, in the order it runs.
+export function buildRows(jobs: Array<JobRow>, {data, open, now}: Pick<Input, 'data' | 'now'> & {open: ReadonlySet<string>}): Array<Row> {
+    return jobs.flatMap(({job, row}) => (open.has(row.key) ? [row, ...listInside(job, data[job.id], open, now)] : [row]));
+}
+
 function describeJob(job: JobSummary, data: JobData | undefined, running: number, now: Date): Row {
-    const isRunning = running > 0 || Boolean(data?.details?.active.some(({state}) => state === 'running'));
+    const timeLeft = job.finishedAt ? null : estimateTimeLeft(job.frames, data?.recent, running);
     return {
         key: job.id,
         level: 0,
@@ -72,11 +84,13 @@ function describeJob(job: JobSummary, data: JobData | undefined, running: number
         jobId: job.id,
         sequence: null,
         name: job.name,
-        hint: getProject(job.outputPath),
-        state: getJobState(job, isRunning),
+        hint: '',
+        project: getProject(job.outputPath),
+        timeLeft,
+        state: getJobState(job, running > 0),
         frames: job.frames,
         note: job.paused && job.status === 'needs-attention' ? 'Paused' : '',
-        time: job.finishedAt ? formatDate(job.finishedAt, now) : estimateTimeLeft(job.frames, data?.recent, running),
+        time: job.finishedAt ? formatDate(job.finishedAt, now) : showEstimate(timeLeft),
         canOpen: true,
         tasks: [],
     };
@@ -89,10 +103,12 @@ function getJobState({status}: JobSummary, isRunning: boolean): RowState {
     return status;
 }
 
-function estimateTimeLeft({total, done, skipped}: FrameCounts, recent: RecentFrames | undefined, running: number): string {
+function estimateTimeLeft({total, done, skipped}: FrameCounts, recent: RecentFrames | undefined, running: number): number | null {
     const left = total - done - skipped;
-    return recent?.averageTime && left > 0 ? formatEstimate((left * recent.averageTime) / Math.max(1, running)) : '';
+    return recent?.averageTime && left > 0 ? (left * recent.averageTime) / Math.max(1, running) : null;
 }
+
+const showEstimate = (ms: number | null) => (ms === null ? '' : formatEstimate(ms));
 
 function listInside(job: JobSummary, data: JobData | undefined, open: ReadonlySet<string>, now: Date): Array<Row> {
     const details = data?.details;
@@ -145,7 +161,7 @@ function describeSequence(job: JobSummary, {sequence, seed, status, frames}: Seq
         state,
         frames,
         note: '',
-        time: job.finishedAt ? '' : estimateTimeLeft(frames, recent, running),
+        time: job.finishedAt ? '' : showEstimate(estimateTimeLeft(frames, recent, running)),
         canOpen: true,
         tasks: [],
     };
