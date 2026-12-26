@@ -1,10 +1,12 @@
 // Stops the real worker in the ways a person can, and starts it on machines that aren't ready.
 const assert = require('node:assert/strict');
 const {spawnSync} = require('node:child_process');
+const dns = require('node:dns/promises');
 const fs = require('node:fs');
 const path = require('node:path');
 const {after, before, test} = require('node:test');
 const {POOL_SIZE} = require('../src/constants');
+const {Orchestrator} = require('../src/jobs/orchestrator');
 const {defineJob} = require('./helpers/jobs.cjs');
 const {startServer} = require('./helpers/server.cjs');
 const {isRunning, until} = require('./helpers/until.cjs');
@@ -252,6 +254,14 @@ test('a worker says whether it is for production or a test, and hides what Tempo
     assert.equal((await exited).code, 0, output());
     assert.match(output(), /^Production worker: Scripts\n {2}Server {3}\S+:\d+\n {2}Runs {5}4 scripts at a time\n {2}Version {2}\d/);
     assert.doesNotMatch(output(), /Worker state changed|webpack|not polling/);
+});
+
+test('connecting to a server by name asks DNS only for its address, so a command can close at once', async t => {
+    const resolveTxt = t.mock.method(dns, 'resolveTxt', async () => []);
+    const orchestrator = await Orchestrator.connect(server.address.replace('127.0.0.1', 'localhost'));
+    t.after(() => orchestrator.close());
+    await orchestrator.listJobs();
+    assert.equal(resolveTxt.mock.callCount(), 0);
 });
 
 test('submit shows the whole job with its environment, and needs only a server', async t => {

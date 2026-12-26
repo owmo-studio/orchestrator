@@ -29,7 +29,10 @@ export class Orchestrator {
     constructor(readonly client: Client) {}
 
     static async connect(address: string): Promise<Orchestrator> {
-        const connection = await Connection.connect({address}).catch(err => {
+        // For a server given by name, gRPC also looks for settings in DNS. A .local name has none, and where the DNS server doesn't
+        // answer, waiting for them would keep a command open for more than a minute after it's done.
+        const channelArgs = {'grpc.service_config_disable_resolution': 1};
+        const connection = await Connection.connect({address, channelArgs}).catch(err => {
             throw new Error(`Could not reach the Temporal server at ${address}`, {cause: err});
         });
         return new Orchestrator(new Client({connection}));
