@@ -2,7 +2,7 @@ import {useId} from 'react';
 import {FILTER_NAMES, listChoices, nameChoice, toggleChoice, type FilterName, type Filters} from './filter';
 import type {JobRow} from './tree';
 
-const TITLES: Record<FilterName, string> = {project: 'Project', status: 'Status', priority: 'Priority'};
+const TITLES: Record<FilterName, string> = {project: 'Project', status: 'Status', tag: 'Tag', priority: 'Priority'};
 
 interface Props {
     jobs: Array<JobRow>;

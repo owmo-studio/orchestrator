@@ -126,6 +126,7 @@ function describeJob(row: Row, job: JobSummary, data: JobData | undefined): Arra
     if (row.time && !job.finishedAt) facts.push(['Time left', row.time.startsWith('<') ? 'Less than 1 m' : `About ${row.time}`]);
     facts.push(['Submitted', formatDate(job.submittedAt)]);
     if (job.finishedAt) facts.push(['Finished', formatDate(job.finishedAt)]);
+    facts.push(['Tag', <span className="capitalize">{job.tag}</span>]);
     facts.push(['Priority', <span className="capitalize">{job.priority}</span>]);
     const definition = data?.details?.definition;
     if (definition) {
@@ -139,7 +140,7 @@ function describeJob(row: Row, job: JobSummary, data: JobData | undefined): Arra
         if (names.length > 0) facts.push(['Scripts', scripts?.name ?? names.join(', ')]);
         if (frameTimeLimitMinutes) facts.push(['Time limit', `${frameTimeLimitMinutes} m for each frame`]);
     }
-    facts.push(['Workers', job.tag === 'dedicated' ? 'Dedicated only' : 'Any'], ['Output', job.outputPath], ['Version', job.version]);
+    facts.push(['Output', job.outputPath], ['Version', job.version]);
     return facts;
 }
 

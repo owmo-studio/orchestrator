@@ -1,7 +1,7 @@
-import {PRIORITIES, STATES} from './filter';
+import {PRIORITIES, STATES, TAGS} from './filter';
 import type {JobRow} from './tree';
 
-export type Column = 'name' | 'project' | 'status' | 'progress' | 'priority' | 'time';
+export type Column = 'name' | 'project' | 'status' | 'progress' | 'tag' | 'priority' | 'time';
 
 export interface Sort {
     column: Column;
@@ -19,6 +19,7 @@ const VALUES: Record<Column, (item: JobRow) => string | number | null> = {
     project: ({row}) => row.project ?? null,
     status: ({row}) => STATES.indexOf(row.state!),
     progress: ({job: {frames}}) => frames.done / Math.max(1, frames.total),
+    tag: ({job}) => TAGS.indexOf(job.tag),
     priority: ({job}) => PRIORITIES.indexOf(job.priority),
     time: ({job, row}) => (job.finishedAt ? Date.parse(job.finishedAt) : (row.timeLeft ?? null)),
 };

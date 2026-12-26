@@ -79,7 +79,7 @@ async function openWindow() {
     window = new BrowserWindow({
         width: 1440,
         height: 900,
-        minWidth: 1000,
+        minWidth: 1100,
         minHeight: 500,
         title: environment === 'test' ? 'Render Manager (test)' : 'Render Manager',
         backgroundColor: '#15171c',

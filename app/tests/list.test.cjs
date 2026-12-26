@@ -6,7 +6,15 @@ const {buildRows, describeJobs} = require('../src/window/tree');
 const {counts, makeDetails, makeJob, NOW} = require('./data.cjs');
 
 const jobs = [
-    makeJob({id: 'j1', name: 'Study 10', outputPath: '/drive/moss/a', priority: 'high', status: 'waiting', frames: counts({total: 100, done: 90})}),
+    makeJob({
+        id: 'j1',
+        name: 'Study 10',
+        outputPath: '/drive/moss/a',
+        priority: 'high',
+        tag: 'dedicated',
+        status: 'waiting',
+        frames: counts({total: 100, done: 90}),
+    }),
     makeJob({id: 'j2', name: 'study 2', outputPath: '/drive/coral/b', priority: 'low', status: 'needs-attention', frames: counts({total: 10, done: 1})}),
     makeJob({id: 'j3', name: 'Another', outputPath: '/drive/moss/c', priority: 'urgent', status: 'paused', frames: counts({total: 10})}),
 ];
@@ -23,6 +31,7 @@ test('every column sorts by what it means, not by its text', () => {
         project: ['j2', 'j1', 'j3'],
         status: ['j2', 'j1', 'j3'],
         progress: ['j3', 'j2', 'j1'],
+        tag: ['j1', 'j2', 'j3'],
         priority: ['j3', 'j1', 'j2'],
         time: ['j1', 'j2', 'j3'],
     };
@@ -60,6 +69,7 @@ test('choices of one filter add up, and different filters narrow each other', ()
     const show = (filters, query = '') => ids(filterJobs(described, {...NO_FILTERS, ...filters}, query));
     assert.deepEqual(show({}), ['j1', 'j2', 'j3']);
     assert.deepEqual(show({priority: ['urgent']}), ['j3']);
+    assert.deepEqual(show({tag: ['general']}), ['j2', 'j3']);
     assert.deepEqual(show({priority: ['urgent', 'high']}), ['j1', 'j3']);
     assert.deepEqual(show({project: ['moss'], status: ['paused', 'attention']}), ['j3']);
     assert.deepEqual(show({project: ['moss']}, ' STUDY '), ['j1']);
@@ -70,6 +80,7 @@ test('a filter lists what the jobs have, and keeps a choice that no job has any 
     const list = (name, filters = NO_FILTERS) => listChoices(described, filters, name).map(({label, count}) => `${label} ${count}`);
     assert.deepEqual(list('project'), ['coral 1', 'moss 2']);
     assert.deepEqual(list('status'), ['Needs attention 1', 'Waiting 1', 'Paused 1']);
+    assert.deepEqual(list('tag'), ['Dedicated 1', 'General 2']);
     assert.deepEqual(list('priority', toggleChoice(NO_FILTERS, 'priority', 'normal')), ['Urgent 1', 'High 1', 'Normal 0', 'Low 1']);
     assert.deepEqual(toggleChoice(toggleChoice(NO_FILTERS, 'project', 'moss'), 'project', 'moss'), NO_FILTERS);
 });

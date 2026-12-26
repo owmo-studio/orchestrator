@@ -10,7 +10,7 @@ const HEADER_HEIGHT = 28;
 // Rows drawn above and below what is in view.
 const MARGIN = 10;
 const COLUMNS =
-    'grid grid-cols-[minmax(176px,36fr)_minmax(84px,12fr)_minmax(126px,16fr)_minmax(120px,20fr)_minmax(74px,8fr)_minmax(84px,11fr)_36px] items-center';
+    'grid grid-cols-[minmax(176px,36fr)_minmax(84px,12fr)_minmax(126px,16fr)_minmax(120px,20fr)_minmax(84px,8fr)_minmax(74px,8fr)_minmax(84px,11fr)_36px] items-center';
 
 interface Props {
     rows: Array<Row>;
@@ -35,12 +35,13 @@ export function JobTree({rows, jobs, open, selected, timeTitle, sort, empty, onS
         observer.observe(element);
         return () => observer.disconnect();
     }, []);
-    const priorities = new Map(jobs.map(({id, priority}) => [id, priority]));
+    const byId = new Map(jobs.map(job => [job.id, job]));
     const columns: Array<[Column, string]> = [
         ['name', 'Job'],
         ['project', 'Project'],
         ['status', 'Status'],
         ['progress', 'Progress'],
+        ['tag', 'Tag'],
         ['priority', 'Priority'],
         ['time', timeTitle],
     ];
@@ -124,7 +125,7 @@ export function JobTree({rows, jobs, open, selected, timeTitle, sort, empty, onS
                         key={row.key}
                         row={row}
                         top={(first + i) * ROW_HEIGHT}
-                        priority={row.kind === 'job' ? priorities.get(row.jobId) : undefined}
+                        job={row.kind === 'job' ? byId.get(row.jobId) : undefined}
                         isOpen={open.has(row.key)}
                         isSelected={selected.keys.has(row.key)}
                         onOpen={isOpen => onOpen(row.key, isOpen)}
@@ -147,7 +148,7 @@ function showRow(element: HTMLElement, index: number) {
 interface RowProps {
     row: Row;
     top: number;
-    priority?: string;
+    job?: JobSummary;
     isOpen: boolean;
     isSelected: boolean;
     onOpen: (isOpen: boolean) => void;
@@ -155,7 +156,7 @@ interface RowProps {
     onMenu: (event: MouseEvent) => void;
 }
 
-function TreeRow({row, top, priority, isOpen, isSelected, onOpen, onChoose, onMenu}: RowProps) {
+function TreeRow({row, top, job, isOpen, isSelected, onOpen, onChoose, onMenu}: RowProps) {
     const place = {top, height: ROW_HEIGHT, paddingLeft: 0};
     const indent = {paddingLeft: 12 + row.level * 20};
     if (row.kind === 'message') {
@@ -230,7 +231,10 @@ function TreeRow({row, top, priority, isOpen, isSelected, onOpen, onChoose, onMe
                 )}
             </span>
             <span role="gridcell" className="truncate px-2 capitalize">
-                {priority}
+                {job?.tag}
+            </span>
+            <span role="gridcell" className="truncate px-2 capitalize">
+                {job?.priority}
             </span>
             <span role="gridcell" className="truncate px-2 tabular-nums">
                 {row.time}
