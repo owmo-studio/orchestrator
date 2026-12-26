@@ -1,0 +1,290 @@
+import {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
+import type {JobSummary, Priority} from '../../../src/client';
+import type {Change, Connection, SkipPreview} from '../shared/api';
+import {buildMenu, describeSelection, type Selection} from './actions';
+import {api, messageOf} from './api';
+import {Details} from './Details';
+import {Dialog, DialogList} from './Dialog';
+import {getProject, plural} from './format';
+import {JobLoader, type Wanted} from './jobLoader';
+import {JobTree} from './JobTree';
+import {NOTHING, type Selected} from './selection';
+import {ServerDialog} from './ServerDialog';
+import {buildRows, type JobData} from './tree';
+import {usePoll} from './usePoll';
+import {Workers} from './Workers';
+
+const JOBS_EVERY_MS = 3000;
+const FINISHED_EVERY_MS = 10_000;
+const WORKERS_EVERY_MS = 5000;
+
+type View = 'queue' | 'finished' | 'workers';
+type Question = {type: 'skip'; previews: Array<SkipPreview>} | {type: 'cancel'; jobs: Array<JobSummary>};
+
+export function App({connection, onConnection}: {connection: Connection; onConnection: (connection: Connection) => void}) {
+    const [view, setView] = useState<View>('queue');
+    const [query, setQuery] = useState('');
+    const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+    const [selected, setSelected] = useState<Selected>(NOTHING);
+    const [question, setQuestion] = useState<Question>();
+    const [notice, setNotice] = useState<string>();
+    const [isBusy, setIsBusy] = useState(false);
+    const [isChoosingServer, setIsChoosingServer] = useState(!connection.address);
+    const [data, setData] = useState<Record<string, JobData>>({});
+    const [loader] = useState(() => new JobLoader(api, setData));
+
+    const isConnected = connection.address !== null;
+    const isFinished = view === 'finished';
+    const listJobs = useCallback(async () => {
+        const jobs = await api.listJobs(isFinished);
+        return {isFinished, jobs: isFinished ? jobs.filter(({finishedAt}) => finishedAt) : jobs};
+    }, [isFinished]);
+    const polledJobs = usePoll(listJobs, isFinished ? FINISHED_EVERY_MS : JOBS_EVERY_MS, isConnected);
+    const polledWorkers = usePoll(api.listWorkers, WORKERS_EVERY_MS, isConnected);
+    const workers = polledWorkers.value;
+    // Right after switching, the answer is still for the other tab.
+    const jobs = useMemo(() => (polledJobs.value?.isFinished === isFinished ? polledJobs.value.jobs : undefined), [polledJobs.value, isFinished]);
+    const shownJobs = useMemo(
+        () => (jobs ?? []).filter(({name, outputPath}) => `${name} ${getProject(outputPath)}`.toLowerCase().includes(query.trim().toLowerCase())),
+        [jobs, query],
+    );
+    const now = useClock();
+    const rows = useMemo(() => buildRows({jobs: shownJobs, data, workers: workers ?? [], open, now}), [shownJobs, data, workers, open, now]);
+    const selectedRows = rows.filter(({key}) => selected.keys.has(key));
+
+    const selectedJobs = [...new Set(selectedRows.map(({jobId}) => jobId))].join();
+    useEffect(() => {
+        const isInUse = new Set(selectedJobs.split(','));
+        const wanted = shownJobs
+            .map((job): Wanted => {
+                const isOpen = open.has(job.id);
+                const sequences = [...open].filter(key => key.startsWith(`${job.id}/`)).map(key => Number(key.slice(job.id.length + 1)));
+                return {job, needsDetails: isOpen || isInUse.has(job.id), sequences: isOpen ? [null, ...sequences.filter(Number.isInteger)] : []};
+            })
+            // A job that only waits has nothing to load for its closed row.
+            .filter(({job, needsDetails}) => needsDetails || job.status === 'running' || job.status === 'needs-attention');
+        void loader.load(wanted);
+    }, [loader, shownJobs, open, selectedJobs]);
+
+    useEffect(() => window.orchestrator.onChangeServer(() => setIsChoosingServer(true)), []);
+
+    function show(next: View) {
+        setView(next);
+        setSelected(NOTHING);
+    }
+
+    async function apply(change: Change) {
+        setQuestion(undefined);
+        setIsBusy(true);
+        try {
+            const {failed, warning} = await api.change(change);
+            const problems = failed.map(({jobId, message}) => `${jobs?.find(({id}) => id === jobId)?.name ?? jobId}: ${message}`);
+            setNotice([...problems, ...(warning ? [warning] : [])].join('\n') || undefined);
+        } catch (err) {
+            setNotice(messageOf(err));
+        }
+        setIsBusy(false);
+        loader.expire();
+        polledJobs.refresh();
+    }
+
+    async function act(id: string, {failing, jobs: chosen, path}: Selection) {
+        const jobIds = chosen.map(job => job.id);
+        const [name, priority] = id.split(':');
+        if (name === 'retry') await apply({type: 'retry', tasks: failing});
+        if (name === 'pause') await apply({type: 'pause', jobIds: chosen.filter(({paused}) => !paused).map(job => job.id)});
+        if (name === 'resume') await apply({type: 'resume', jobIds: chosen.filter(({paused}) => paused).map(job => job.id)});
+        if (name === 'priority') await apply({type: 'priority', jobIds, priority: priority as Priority});
+        if (name === 'cancel') setQuestion({type: 'cancel', jobs: chosen});
+        if (name === 'finder') await api.showInFinder(path!);
+        if (name === 'copy') await api.copyText(path!);
+        if (name === 'skip') {
+            const previews = await api.previewSkip(failing);
+            if (previews.length > 0) setQuestion({type: 'skip', previews});
+            else setNotice('Nothing is failing any more.');
+        }
+    }
+
+    async function openMenu({keys}: Selected) {
+        const selection = describeSelection(
+            rows.filter(({key}) => keys.has(key)),
+            shownJobs,
+            data,
+        );
+        try {
+            const id = await api.showMenu(buildMenu(selection));
+            if (id) await act(id, selection);
+        } catch (err) {
+            setNotice(messageOf(err));
+        }
+    }
+
+    const error = polledJobs.error ?? polledWorkers.error;
+    return (
+        <div className="flex h-full flex-col">
+            <header className="flex h-12 flex-none items-center gap-6 border-b border-white/10 px-4">
+                <nav aria-label="Views" className="flex h-full gap-5">
+                    <Tab isOn={view === 'queue'} onClick={() => show('queue')}>
+                        Queue
+                    </Tab>
+                    <Tab isOn={view === 'finished'} onClick={() => show('finished')}>
+                        Finished
+                    </Tab>
+                    <Tab isOn={view === 'workers'} onClick={() => show('workers')}>
+                        Workers
+                    </Tab>
+                </nav>
+                {connection.environment === 'test' && (
+                    <span className="rounded bg-amber-400/15 px-2 py-0.5 text-xs font-medium text-amber-300">Test server</span>
+                )}
+                <span className="flex-1" />
+                {view !== 'workers' && (
+                    <input
+                        type="search"
+                        aria-label="Find a job or project"
+                        placeholder="Find a job or project"
+                        className="field w-56"
+                        value={query}
+                        onChange={event => setQuery(event.target.value)}
+                    />
+                )}
+            </header>
+            {error && <Banner text={`${error}. Trying again.${jobs ? ' What you see may be out of date.' : ''}`} />}
+            {notice && <Banner text={notice} onClose={() => setNotice(undefined)} />}
+            <main className="flex min-h-0 flex-1">
+                {view === 'workers' ? (
+                    <Workers workers={workers} jobs={jobs ?? []} now={now} />
+                ) : (
+                    <>
+                        <JobTree
+                            rows={rows}
+                            jobs={shownJobs}
+                            open={open}
+                            selected={selected}
+                            timeTitle={isFinished ? 'Finished' : 'Time left'}
+                            empty={describeEmpty(jobs, query, isFinished, Boolean(error))}
+                            onOpen={(key, isOpen) =>
+                                setOpen(last => {
+                                    const next = new Set(last);
+                                    if (isOpen) next.add(key);
+                                    else next.delete(key);
+                                    return next;
+                                })
+                            }
+                            onSelect={setSelected}
+                            onMenu={next => void openMenu(next)}
+                        />
+                        <Details rows={selectedRows} jobs={shownJobs} data={data} />
+                    </>
+                )}
+            </main>
+            <footer className="flex flex-none justify-between gap-6 border-t border-white/10 bg-[#1b1e24] px-4 py-1.5 text-xs text-zinc-400">
+                <span role="status">{isBusy ? 'Making the change…' : describeWorkers(workers)}</span>
+                {view !== 'workers' && <span>Right-click a row for actions</span>}
+            </footer>
+            {question?.type === 'skip' && (
+                <SkipDialog
+                    previews={question.previews}
+                    jobs={jobs ?? []}
+                    onClose={() => setQuestion(undefined)}
+                    onConfirm={() => void apply({type: 'skip', tasks: question.previews.map(({jobId, taskIds}) => ({jobId, taskIds}))})}
+                />
+            )}
+            {question?.type === 'cancel' && (
+                <Dialog
+                    title={`Cancel ${question.jobs.length === 1 ? 'this job' : plural(question.jobs.length, 'job')}?`}
+                    confirm={question.jobs.length === 1 ? 'Cancel job' : 'Cancel jobs'}
+                    dangerous
+                    onClose={() => setQuestion(undefined)}
+                    onConfirm={() => void apply({type: 'cancel', jobIds: question.jobs.map(({id}) => id)})}
+                >
+                    <p>Finished files stay where they are. A cancelled job can’t be started again.</p>
+                    <DialogList items={question.jobs.map(({name, frames}) => ({name, text: `${plural(frames.done, 'finished frame')} of ${frames.total}`}))} />
+                </Dialog>
+            )}
+            {isChoosingServer && (
+                <ServerDialog
+                    connection={connection}
+                    onClose={() => setIsChoosingServer(false)}
+                    onChosen={next => {
+                        setIsChoosingServer(false);
+                        onConnection(next);
+                    }}
+                />
+            )}
+        </div>
+    );
+}
+
+function SkipDialog({previews, jobs, onClose, onConfirm}: {previews: Array<SkipPreview>; jobs: Array<JobSummary>; onClose: () => void; onConfirm: () => void}) {
+    const count = previews.reduce((sum, {taskIds}) => sum + taskIds.length, 0);
+    const items = previews.map(({jobId, taskIds, total, also}) => {
+        const more = total - taskIds.length;
+        const names = also.slice(0, 5).join('; ') + (more > Math.min(5, also.length) ? ' …' : '');
+        return {
+            name: jobs.find(({id}) => id === jobId)?.name ?? jobId,
+            text: `${plural(taskIds.length, 'failing task')}${more > 0 ? `, and what needs them: ${names}` : ''}`,
+        };
+    });
+    return (
+        <Dialog title={`Skip ${plural(count, 'failing task')}?`} confirm="Skip" dangerous onClose={onClose} onConfirm={onConfirm}>
+            <p>Their files will be missing, and anything that needs them is skipped too. This can’t be undone.</p>
+            <DialogList items={items} />
+        </Dialog>
+    );
+}
+
+function Tab({isOn, onClick, children}: {isOn: boolean; onClick: () => void; children: ReactNode}) {
+    return (
+        <button
+            type="button"
+            aria-current={isOn ? 'page' : undefined}
+            onClick={onClick}
+            className={`border-b-2 px-0.5 text-[13px] ${isOn ? 'border-blue-400 text-white' : 'border-transparent text-zinc-400 hover:text-white'}`}
+        >
+            {children}
+        </button>
+    );
+}
+
+function Banner({text, onClose}: {text: string; onClose?: () => void}) {
+    return (
+        <div
+            role="alert"
+            className="flex flex-none items-start justify-between gap-4 border-b border-red-400/30 bg-red-500/10 px-4 py-2 text-xs whitespace-pre-line text-red-200 select-text"
+        >
+            <span>{text}</span>
+            {onClose && (
+                <button type="button" className="button" onClick={onClose}>
+                    Dismiss
+                </button>
+            )}
+        </div>
+    );
+}
+
+function describeEmpty(jobs: Array<JobSummary> | undefined, query: string, isFinished: boolean, hasError: boolean): string {
+    if (!jobs) return hasError ? '' : 'Loading…';
+    if (query && jobs.length > 0) return 'No jobs match.';
+    return isFinished ? 'No jobs have finished yet.' : 'The queue is empty.';
+}
+
+function describeWorkers(workers: Parameters<typeof Workers>[0]['workers']): string {
+    if (!workers) return '';
+    const ready = workers.filter(({state}) => state !== 'lost-contact');
+    const lost = workers.length - ready.length;
+    if (ready.length === 0) return `No workers are running, so jobs wait and can’t be changed${lost > 0 ? `. ${plural(lost, 'worker')} lost contact` : ''}`;
+    const busy = ready.filter(({running}) => running.length > 0).length;
+    return `${plural(ready.length, 'worker')} running, ${busy} busy${lost > 0 ? `, ${lost} lost contact` : ''}`;
+}
+
+// Times such as "20 s so far" move on without a new answer from the server.
+function useClock(): Date {
+    const [now, setNow] = useState(() => new Date());
+    const timer = useRef<ReturnType<typeof setInterval>>(undefined);
+    useEffect(() => {
+        timer.current = setInterval(() => setNow(new Date()), 1000);
+        return () => clearInterval(timer.current);
+    }, []);
+    return now;
+}

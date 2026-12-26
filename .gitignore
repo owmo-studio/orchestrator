@@ -31,3 +31,8 @@ workflow-bundle.js
 !/out/.gitkeep
 /logs/
 /server/backups/
+
+# The Render Manager
+/app/out/
+/app/release/
+!/app/src/window/index.html

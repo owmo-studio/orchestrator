@@ -27,3 +27,23 @@ jobs:
             # npm doesn't run Puppeteer's own install script.
             - run: npx puppeteer browsers install chrome
             - run: npm run check
+    app:
+        # The Render Manager is a Mac app.
+        runs-on: macos-latest
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 26
+                  cache: npm
+                  cache-dependency-path: |
+                      package-lock.json
+                      app/package-lock.json
+            - run: npm ci
+            - run: npm run app:install
+            - run: npm --prefix app run check
+            - run: npm run app:package
+            - run: npm --prefix app run package:check

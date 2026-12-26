@@ -1,0 +1,30 @@
+{
+    "name": "@owmo/render-manager",
+    "private": true,
+    "description": "A Mac app that shows and changes Orchestrator jobs",
+    "main": "out/main/index.cjs",
+    "scripts": {
+        "postinstall": "install-electron",
+        "build": "electron-vite build",
+        "start": "npm run build && NODE_ENV=production electron .",
+        "start:test": "npm run build && NODE_ENV=test electron .",
+        "test": "node --test --require ts-node/register tests/*.test.cjs",
+        "check": "tsc --noEmit && eslint . --max-warnings 0 && npm run build && npm test",
+        "package": "npm run build && node scripts/package.cjs",
+        "package:check": "node scripts/checkPackage.cjs"
+    },
+    "devDependencies": {
+        "@tailwindcss/vite": "^4.3.3",
+        "@types/react": "^19.3.0",
+        "@types/react-dom": "^19.3.0",
+        "@vitejs/plugin-react": "^6.1.2",
+        "electron": "^45.2.0",
+        "electron-builder": "^26.18.0",
+        "electron-vite": "^6.0.0",
+        "playwright-core": "^1.66.1",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
+        "tailwindcss": "^4.3.3",
+        "vite": "^8.3.5"
+    }
+}

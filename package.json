@@ -18,6 +18,10 @@
         "flush:test": "NODE_ENV=test ts-node src/clients/jobs.cli.ts flush",
         "retry": "NODE_ENV=production ts-node src/clients/jobs.cli.ts retry",
         "retry:test": "NODE_ENV=test ts-node src/clients/jobs.cli.ts retry",
+        "app": "npm --prefix app start",
+        "app:test": "npm --prefix app run start:test",
+        "app:install": "npm --prefix app ci",
+        "app:package": "npm --prefix app run package",
         "clean": "rm -rf ./lib & rm -rf ./out/*",
         "test": "node --test --require ts-node/register tests/*.test.cjs",
         "check": "tsc --noEmit && eslint . --max-warnings 0 && prettier --check . && npm test"

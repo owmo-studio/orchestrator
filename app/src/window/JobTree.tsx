@@ -1,0 +1,247 @@
+import {useEffect, useRef, useState, type KeyboardEvent, type MouseEvent} from 'react';
+import type {FrameCounts, JobSummary} from '../../../src/client';
+import {selectOne, selectRange, toggle, type Selected} from './selection';
+import {StateLabel} from './StateLabel';
+import type {Row} from './tree';
+
+const ROW_HEIGHT = 30;
+const HEADER_HEIGHT = 28;
+// Rows drawn above and below what is in view.
+const MARGIN = 10;
+const COLUMNS = 'grid grid-cols-[minmax(190px,42fr)_minmax(126px,16fr)_minmax(120px,20fr)_minmax(60px,8fr)_minmax(84px,11fr)_36px] items-center';
+
+interface Props {
+    rows: Array<Row>;
+    jobs: Array<JobSummary>;
+    open: ReadonlySet<string>;
+    selected: Selected;
+    timeTitle: string;
+    empty: string;
+    onOpen: (key: string, isOpen: boolean) => void;
+    onSelect: (selected: Selected) => void;
+    onMenu: (selected: Selected) => void;
+}
+
+export function JobTree({rows, jobs, open, selected, timeTitle, empty, onOpen, onSelect, onMenu}: Props) {
+    const ref = useRef<HTMLDivElement>(null);
+    const [view, setView] = useState({top: 0, height: 900});
+    useEffect(() => {
+        const element = ref.current!;
+        const observer = new ResizeObserver(() => setView({top: element.scrollTop, height: element.clientHeight}));
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, []);
+    const priorities = new Map(jobs.map(({id, priority}) => [id, priority]));
+    const choices = rows.filter(({kind}) => kind !== 'message');
+    const order = choices.map(({key}) => key);
+    // A long sequence can have thousands of rows, so only the ones in view are drawn.
+    const first = Math.max(0, Math.floor(view.top / ROW_HEIGHT) - MARGIN);
+    const last = Math.ceil((view.top + view.height) / ROW_HEIGHT) + MARGIN;
+
+    const choose = (event: MouseEvent, key: string) => {
+        if (event.shiftKey) onSelect(selectRange(selected, key, order));
+        else if (event.metaKey || event.ctrlKey) onSelect(toggle(selected, key));
+        else onSelect(selectOne(key));
+    };
+    // The menu is for the whole selection, unless it's opened on something else.
+    const openMenu = (event: MouseEvent, key: string) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const next = selected.keys.has(key) ? selected : selectOne(key);
+        onSelect(next);
+        onMenu(next);
+    };
+    const handleKey = (event: KeyboardEvent) => {
+        const index = selected.focus === null ? -1 : order.indexOf(selected.focus);
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            const key = order[Math.min(order.length - 1, Math.max(0, index + (event.key === 'ArrowDown' ? 1 : -1)))];
+            if (key === undefined) return;
+            onSelect(event.shiftKey ? selectRange(selected, key, order) : selectOne(key));
+            showRow(
+                ref.current!,
+                rows.findIndex(row => row.key === key),
+            );
+        } else if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+            if (choices[index]?.canOpen) onOpen(choices[index].key, event.key === 'ArrowRight');
+        } else if (event.key === 'a' && event.metaKey) onSelect({...selected, keys: new Set(order)});
+        else if ((event.key === 'Enter' || event.key === 'ContextMenu') && selected.keys.size > 0) onMenu(selected);
+        else return;
+        event.preventDefault();
+    };
+
+    return (
+        <div
+            ref={ref}
+            role="treegrid"
+            aria-label="Jobs"
+            aria-multiselectable
+            aria-rowcount={rows.length}
+            aria-activedescendant={selected.focus ?? undefined}
+            tabIndex={0}
+            onKeyDown={handleKey}
+            onScroll={event => setView({top: event.currentTarget.scrollTop, height: event.currentTarget.clientHeight})}
+            className="min-w-0 flex-1 overflow-auto text-xs outline-none"
+        >
+            <div
+                role="row"
+                className={`${COLUMNS} sticky top-0 z-10 border-b border-white/10 bg-[#1b1e24] text-[11px] font-medium text-zinc-400`}
+                style={{height: HEADER_HEIGHT}}
+            >
+                {['Job', 'Status', 'Progress', 'Priority', timeTitle].map((title, i) => (
+                    <span key={title} role="columnheader" className={i === 0 ? 'pl-4' : 'px-2'}>
+                        {title}
+                    </span>
+                ))}
+                <span role="columnheader" aria-label="Actions" />
+            </div>
+            {rows.length === 0 && <p className="mt-16 text-center text-zinc-400">{empty}</p>}
+            <div role="presentation" className="relative" style={{height: rows.length * ROW_HEIGHT}}>
+                {rows.slice(first, last).map((row, i) => (
+                    <TreeRow
+                        key={row.key}
+                        row={row}
+                        top={(first + i) * ROW_HEIGHT}
+                        priority={row.kind === 'job' ? priorities.get(row.jobId) : undefined}
+                        isOpen={open.has(row.key)}
+                        isSelected={selected.keys.has(row.key)}
+                        onOpen={isOpen => onOpen(row.key, isOpen)}
+                        onChoose={event => choose(event, row.key)}
+                        onMenu={event => openMenu(event, row.key)}
+                    />
+                ))}
+            </div>
+        </div>
+    );
+}
+
+function showRow(element: HTMLElement, index: number) {
+    const top = index * ROW_HEIGHT;
+    if (top < element.scrollTop) element.scrollTop = top;
+    const bottom = top + ROW_HEIGHT + HEADER_HEIGHT;
+    if (bottom > element.scrollTop + element.clientHeight) element.scrollTop = bottom - element.clientHeight;
+}
+
+interface RowProps {
+    row: Row;
+    top: number;
+    priority?: string;
+    isOpen: boolean;
+    isSelected: boolean;
+    onOpen: (isOpen: boolean) => void;
+    onChoose: (event: MouseEvent) => void;
+    onMenu: (event: MouseEvent) => void;
+}
+
+function TreeRow({row, top, priority, isOpen, isSelected, onOpen, onChoose, onMenu}: RowProps) {
+    const place = {top, height: ROW_HEIGHT, paddingLeft: 0};
+    const indent = {paddingLeft: 12 + row.level * 20};
+    if (row.kind === 'message') {
+        return (
+            <div role="row" className="absolute inset-x-0 flex items-center text-zinc-400" style={place}>
+                <span role="gridcell" className="truncate" style={{paddingLeft: indent.paddingLeft + 20}} title={row.name}>
+                    {row.name}
+                </span>
+            </div>
+        );
+    }
+    const isJob = row.kind === 'job';
+    return (
+        <div
+            role="row"
+            id={row.key}
+            aria-level={row.level + 1}
+            aria-expanded={row.canOpen ? isOpen : undefined}
+            aria-selected={isSelected}
+            className={`group absolute inset-x-0 ${COLUMNS} ${isJob ? 'border-t border-white/5' : ''} ${isSelected ? 'bg-[#24487f]' : 'hover:bg-white/5'}`}
+            style={place}
+            onClick={onChoose}
+            onContextMenu={onMenu}
+            onDoubleClick={() => row.canOpen && onOpen(!isOpen)}
+        >
+            <span role="gridcell" className="flex min-w-0 items-center" style={indent}>
+                {row.canOpen ? (
+                    <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-label={`${isOpen ? 'Close' : 'Open'} ${row.name}`}
+                        className="grid size-5 flex-none place-items-center text-zinc-400 hover:text-white"
+                        onClick={event => {
+                            event.stopPropagation();
+                            onOpen(!isOpen);
+                        }}
+                        onDoubleClick={event => event.stopPropagation()}
+                    >
+                        <svg
+                            aria-hidden
+                            width="10"
+                            height="10"
+                            viewBox="0 0 12 12"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.7"
+                            className={isOpen ? 'rotate-90' : ''}
+                        >
+                            <path d="M4 2.5 8 6 4 9.5" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                    </button>
+                ) : (
+                    <span className="w-5 flex-none" />
+                )}
+                <span className={`truncate ${isJob ? 'text-[13px] font-medium text-zinc-100' : 'text-zinc-300'}`} title={row.name}>
+                    {row.name}
+                </span>
+                <span className="ml-2 min-w-0 flex-shrink truncate text-[11px] text-zinc-400">{row.hint}</span>
+            </span>
+            <span role="gridcell" className="truncate px-2">
+                {row.state && <StateLabel state={row.state} />}
+            </span>
+            <span role="gridcell" className="flex min-w-0 items-center gap-2 px-2">
+                {row.frames && <Progress frames={row.frames} />}
+                {row.note && (
+                    <span className="truncate text-[11px] text-zinc-400" title={row.note}>
+                        {row.note}
+                    </span>
+                )}
+            </span>
+            <span role="gridcell" className="truncate px-2 capitalize">
+                {priority}
+            </span>
+            <span role="gridcell" className="truncate px-2 tabular-nums">
+                {row.time}
+            </span>
+            <span role="gridcell">
+                <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={`Actions for ${row.name}`}
+                    aria-haspopup="menu"
+                    className={`h-5 w-6 rounded text-sm leading-none hover:bg-white/15 ${isSelected ? '' : 'opacity-0 group-hover:opacity-100'}`}
+                    onClick={onMenu}
+                    onDoubleClick={event => event.stopPropagation()}
+                >
+                    ⋯
+                </button>
+            </span>
+        </div>
+    );
+}
+
+function Progress({frames: {total, done, failing, skipped}}: {frames: FrameCounts}) {
+    const parts = [
+        [done, 'bg-blue-400'],
+        [failing, 'bg-red-400'],
+        [skipped, 'bg-zinc-500'],
+    ] as const;
+    return (
+        <>
+            <span aria-hidden className="flex h-1.5 min-w-8 flex-1 overflow-hidden rounded-full bg-white/10">
+                {parts.map(([count, color]) => (
+                    <span key={color} className={color} style={{width: `${(count / Math.max(1, total)) * 100}%`}} />
+                ))}
+            </span>
+            <span className="text-right text-[11px] tabular-nums">
+                {done}/{total}
+            </span>
+        </>
+    );
+}
