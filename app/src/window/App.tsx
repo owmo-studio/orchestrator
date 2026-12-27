@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
+import {useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import type {JobSummary, Priority} from '../../../src/client';
 import type {Change, Connection, SkipPreview} from '../shared/api';
 import {buildMenu, describeSelection, type Selection} from './actions';
@@ -14,12 +14,18 @@ import {NOTHING, type Selected} from './selection';
 import {nextSort, sortJobs, type Sort} from './sort';
 import {ServerDialog} from './ServerDialog';
 import {buildRows, describeJobs, type JobData} from './tree';
-import {usePoll} from './usePoll';
+import {usePoller} from './usePoller';
 import {Workers} from './Workers';
 
 const JOBS_EVERY_MS = 3000;
 const FINISHED_EVERY_MS = 10_000;
 const WORKERS_EVERY_MS = 5000;
+// The window says so when what it shows is older than this and the answer is still on its way.
+const OLD_AFTER_MS = 15_000;
+
+const listQueue = () => api.listJobs(false);
+const listFinished = async () => (await api.listJobs(true)).filter(({finishedAt}) => finishedAt);
+const listWorkers = () => api.listWorkers();
 
 type View = 'queue' | 'finished' | 'workers';
 type Question = {type: 'skip'; previews: Array<SkipPreview>} | {type: 'cancel'; jobs: Array<JobSummary>};
@@ -28,7 +34,7 @@ export function App({connection, onConnection}: {connection: Connection; onConne
     const [view, setView] = useState<View>('queue');
     const [query, setQuery] = useState('');
     const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-    const [selected, setSelected] = useState<Selected>(NOTHING);
+    const [allSelected, setAllSelected] = useState<Partial<Record<View, Selected>>>({});
     const [sorts, setSorts] = useState<Partial<Record<View, Sort | null>>>({});
     const [allFilters, setAllFilters] = useState<Partial<Record<View, Filters>>>({});
     const [question, setQuestion] = useState<Question>();
@@ -40,16 +46,21 @@ export function App({connection, onConnection}: {connection: Connection; onConne
 
     const isConnected = connection.address !== null;
     const isFinished = view === 'finished';
-    const listJobs = useCallback(async () => {
-        const jobs = await api.listJobs(isFinished);
-        return {isFinished, jobs: isFinished ? jobs.filter(({finishedAt}) => finishedAt) : jobs};
-    }, [isFinished]);
-    const polledJobs = usePoll(listJobs, isFinished ? FINISHED_EVERY_MS : JOBS_EVERY_MS, isConnected);
-    const polledWorkers = usePoll(api.listWorkers, WORKERS_EVERY_MS, isConnected);
-    const workers = polledWorkers.value;
-    // Right after switching, the answer is still for the other tab.
-    const jobs = useMemo(() => (polledJobs.value?.isFinished === isFinished ? polledJobs.value.jobs : undefined), [polledJobs.value, isFinished]);
+    // Each list stays in memory, so switching shows the last known one at once while a new one is on its way.
+    const queue = usePoller(listQueue, JOBS_EVERY_MS, isConnected && !isFinished);
+    const finished = usePoller(listFinished, FINISHED_EVERY_MS, isConnected && isFinished);
+    const polledWorkers = usePoller(listWorkers, WORKERS_EVERY_MS, isConnected);
+    const polledJobs = isFinished ? finished : queue;
+    const {value: jobs} = polledJobs;
+    const {value: workers} = polledWorkers;
+    // So that Finished has something to show the first time too.
+    const {refresh: loadFinished} = finished;
+    useEffect(() => {
+        if (isConnected) loadFinished();
+    }, [isConnected, loadFinished]);
     const now = useClock();
+    const selected = allSelected[view] ?? NOTHING;
+    const setSelected = (next: Selected) => setAllSelected({...allSelected, [view]: next});
     const sort = sorts[view] ?? null;
     const filters = allFilters[view] ?? NO_FILTERS;
     const jobRows = useMemo(() => describeJobs({jobs: jobs ?? [], data, workers: workers ?? [], now}), [jobs, data, workers, now]);
@@ -78,11 +89,6 @@ export function App({connection, onConnection}: {connection: Connection; onConne
     function filter(next: Filters, nextQuery = query) {
         setAllFilters({...allFilters, [view]: next});
         setQuery(nextQuery);
-        setSelected(NOTHING);
-    }
-
-    function show(next: View) {
-        setView(next);
         setSelected(NOTHING);
     }
 
@@ -133,17 +139,18 @@ export function App({connection, onConnection}: {connection: Connection; onConne
     }
 
     const error = polledJobs.error ?? polledWorkers.error;
+    const isOld = [polledJobs, polledWorkers].some(({isAsking, answeredAt}) => isAsking && answeredAt && now.getTime() - answeredAt > OLD_AFTER_MS);
     return (
         <div className="flex h-full flex-col">
             <header className="flex h-12 flex-none items-center gap-6 border-b border-white/10 px-4">
                 <nav aria-label="Views" className="flex h-full gap-5">
-                    <Tab isOn={view === 'queue'} onClick={() => show('queue')}>
+                    <Tab isOn={view === 'queue'} onClick={() => setView('queue')}>
                         Queue
                     </Tab>
-                    <Tab isOn={view === 'finished'} onClick={() => show('finished')}>
+                    <Tab isOn={view === 'finished'} onClick={() => setView('finished')}>
                         Finished
                     </Tab>
-                    <Tab isOn={view === 'workers'} onClick={() => show('workers')}>
+                    <Tab isOn={view === 'workers'} onClick={() => setView('workers')}>
                         Workers
                     </Tab>
                 </nav>
@@ -205,7 +212,7 @@ export function App({connection, onConnection}: {connection: Connection; onConne
                 )}
             </main>
             <footer className="flex flex-none justify-between gap-6 border-t border-white/10 bg-[#1b1e24] px-4 py-1.5 text-xs text-zinc-400">
-                <span role="status">{isBusy ? 'Making the change…' : describeWorkers(workers)}</span>
+                <span role="status">{isBusy ? 'Making the change…' : isOld ? 'Updating…' : describeWorkers(workers)}</span>
                 {view !== 'workers' && <span>Right-click a row for actions</span>}
             </footer>
             {question?.type === 'skip' && (

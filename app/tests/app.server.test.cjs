@@ -215,6 +215,52 @@ test('filters the jobs, says that some are hidden, and never changes those', asy
     assert.equal(await ui.page.getByText(/^Showing/).count(), 0);
 });
 
+test('switching shows the last known state at once, even when the server is slow', async t => {
+    const hold = gate();
+    await finish(t, hold.open);
+    lab.run = () => hold.opened;
+    const old = await submit({name: 'Old'});
+    await lab.orchestrator.cancel(old);
+    await waitFor(async () => (await getJob(old)).status === 'cancelled', 'the cancelled job');
+    await submit({name: 'Current'});
+    // Opened after both jobs exist, so Finished is filled before anyone looks at it.
+    const slow = await openApp({address: server.address, userData: makeFolder('slow-user')});
+    t.after(() => slow.app.close());
+    await slow.row('Current').waitFor();
+    await slow.page.getByText('No workers are running, so').waitFor();
+    await new Promise(resolve => setTimeout(resolve, 2000));
+
+    // From now on, every answer takes far longer than a switch may.
+    await slow.app.evaluate(({ipcMain}) => {
+        const answer = ipcMain._invokeHandlers.get('render-manager');
+        globalThis.asked = [];
+        ipcMain.removeHandler('render-manager');
+        ipcMain.handle('render-manager', async (event, method, ...args) => {
+            globalThis.asked.push(args.length > 0 ? `${method} ${args[0]}` : method);
+            await new Promise(resolve => setTimeout(resolve, 4000));
+            return answer(event, method, ...args);
+        });
+    });
+    const soon = {timeout: 1000};
+    const {page} = slow;
+    await slow.row('Current').click();
+    await page.getByRole('button', {name: 'Finished'}).click();
+    await slow.row('Old').waitFor(soon);
+    assert.equal(await slow.row('Current').count(), 0);
+    await page.getByRole('button', {name: 'Workers'}).click();
+    await page.getByText('No workers are running. Start one').waitFor(soon);
+    await page.getByRole('button', {name: 'Queue'}).click();
+    await slow.row('Current').waitFor(soon);
+    assert.equal(await slow.row('Current').getAttribute('aria-selected'), 'true');
+
+    // The switch asked for a new list, and a slow answer is waited for instead of asked for again.
+    await new Promise(resolve => setTimeout(resolve, 6000));
+    const asked = await slow.app.evaluate(() => globalThis.asked);
+    assert.ok(asked.includes('listJobs true') && asked.includes('listJobs false'), asked.join());
+    assert.ok(asked.filter(name => name === 'listWorkers').length <= 3, asked.join());
+    assert.deepEqual(slow.problems, []);
+});
+
 test('draws only the rows in view of a long list', async t => {
     await finish(t);
     lab.run = async id => {

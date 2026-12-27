@@ -20,6 +20,7 @@ export function Workers({workers, jobs, now}: Props) {
                     </span>
                 ))}
             </div>
+            {!workers && <p className="mt-16 text-center text-zinc-400">Loading…</p>}
             {workers?.length === 0 && <p className="mt-16 text-center text-zinc-400">No workers are running. Start one with “npm run worker”.</p>}
             {workers?.map(worker => (
                 <div key={worker.id} role="row" className={`${COLUMNS} min-h-9 border-b border-white/5 py-2`}>
