@@ -8,8 +8,8 @@ const TIMEOUT_MS = 60_000;
 async function openApp({address, userData}) {
     const app = await _electron.launch({
         executablePath: require('electron'),
-        // Chromium's sandbox can't start as root, which is what containers use.
-        args: [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), `--user-data-dir=${userData}`, APP],
+        // Chromium's sandbox can't start in a container or on GitHub's Linux machines. The app itself always uses it.
+        args: [...(process.platform === 'linux' ? ['--no-sandbox'] : []), `--user-data-dir=${userData}`, APP],
         env: {...process.env, NODE_ENV: 'production', TEMPORAL_ADDRESS: address},
     });
     const page = await app.firstWindow();

@@ -304,7 +304,7 @@ Finish or cancel every job, including those that need attention, then stop every
 
 `npm run check` checks types, code style and formatting, then runs the tests. GitHub runs the same command on every push.
 
-`npm --prefix app run check` does the same for the [Render Manager](#render-manager), once both are installed. Its tests open the real app against a temporary Temporal server, never one that is already running. The app is in [`app/`](app), with its own `package.json`. It uses Orchestrator only through [`src/client.ts`](src/client.ts).
+`npm --prefix app run check` does the same for the [Render Manager](#render-manager), once both are installed. GitHub runs it on Linux on every push. To check it on a Mac too, start "Checks" by hand on the Actions page. Its tests open the real app against a temporary Temporal server, never one that is already running. The app is in [`app/`](app), with its own `package.json`. It uses Orchestrator only through [`src/client.ts`](src/client.ts).
 
 ## License
 

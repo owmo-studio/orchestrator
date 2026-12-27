@@ -18,7 +18,7 @@ async function open(userData) {
     const {TEMPORAL_ADDRESS: _, ...env} = process.env;
     const app = await _electron.launch({
         executablePath: path.join(RELEASE, folder, EXECUTABLE),
-        args: [...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), `--user-data-dir=${userData}`],
+        args: [...(process.platform === 'linux' ? ['--no-sandbox'] : []), `--user-data-dir=${userData}`],
         env: {...env, NODE_ENV: 'test'},
     });
     return {app, page: await app.firstWindow()};
