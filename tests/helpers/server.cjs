@@ -63,6 +63,8 @@ async function openLab(
         }
     }
     const fakes = {
+        // Deletes for real.
+        removePayload: activities.removePayload,
         snapshotCanvasArchiveDownloads: (params, origin) => fake(`${params.seed}/${params.frame.index}`, params, origin, () => [{waitingFor: lab.waitingFor}]),
         executeScript: (params, origin) => fake(params.name, params, origin),
         // `run` doesn't apply to folders.

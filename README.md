@@ -188,6 +188,50 @@ Leave out `sequence` for one still frame per seed. These settings are optional:
 
 The last part of `outputPath` is created if needed. If it exists, files with the same name are replaced.
 
+### Artwork from a commit or a folder
+
+A job with a `url` needs that server to keep running, unchanged, until the last frame is done. A job can bring its own files instead. Then nothing else has to run, and the machine that submitted it can be turned off.
+
+Give a Git commit, with a command that builds it if it needs one:
+
+```json
+"renderer": {
+    "type": "browser",
+    "commit": {
+        "repo": "https://github.com/owner/artwork",
+        "ref": "v1.2.0",
+        "build": "npm ci && npm run build",
+        "folder": "dist"
+    },
+    "page": "/?samples=8&padding=0.06"
+}
+```
+
+Or a folder that's ready to host, such as work that isn't committed:
+
+```json
+"renderer": {
+    "type": "browser",
+    "folder": "/path/to/files",
+    "page": "/index.html?samples=8"
+}
+```
+
+| Setting         | Meaning                                                                             | Otherwise      |
+| --------------- | ----------------------------------------------------------------------------------- | -------------- |
+| `commit.repo`   | The address of a Git repository, or its path on this machine                        |                |
+| `commit.ref`    | A tag, a branch or a full commit hash. `job.json` gets the full hash                |                |
+| `commit.build`  | A bash command to run in the repo first                                             | None           |
+| `commit.folder` | The folder of the repo to host                                                      | The whole repo |
+| `folder`        | The folder to host. In a job file, its path can start from the job file's folder    |                |
+| `page`          | What comes after the host in a URL, with its parameters. They work as they do there | `/`            |
+
+- **Submitting packs the files on your machine,** into `.payloads/<job ID>.zip` next to the job's output folder. Workers need no access to the repo, and never build anything. If the build or the copy fails, nothing is submitted.
+- **The worker that renders a frame hosts the files,** on its own machine and only while that frame renders. WebGPU works without https there.
+- **The payload is deleted when the job is done or cancelled.** It stays while a job is paused or failing. If the drive is away, deleting it is tried again for 30 days.
+- **Hidden files stay out,** such as `.git` and `.env`. The rest can be up to 1 GB. If only part of a repo is needed, host a folder that `build` makes.
+- **Only plain files are hosted.** A page that needs a server of its own needs a `url`. A site that is built for a subfolder, such as `/artwork/`, needs a build for `/`.
+
 ### Pre/post scripts
 
 A job can run bash scripts before (`pre`) and after (`post`) each frame, each sequence and the whole job (`work`). A set is a JSON file that names them:

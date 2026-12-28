@@ -2,7 +2,7 @@ import type {Environment} from '../common/environment';
 import {capitalize, formatFields} from '../common/text';
 import type {Script} from '../interfaces';
 import {JobPlan} from '../jobs/plan';
-import type {JobDefinition} from '../jobs/types';
+import type {Artwork, JobDefinition} from '../jobs/types';
 
 const MAX_SEEDS_SHOWN = 5;
 
@@ -15,7 +15,7 @@ export function describeJob(job: JobDefinition, environment: Environment, addres
         ['Name', name],
         ['Priority', capitalize(priority)],
         ['Tag', capitalize(tag)],
-        ['URL', renderer.url],
+        ...describeArtwork(renderer),
         ['Size', `${width} × ${height} px, pixel ratio ${renderer.devicePixelRatio}`],
         ['Frames', describeFrames(job)],
         [seeds.length === 1 ? 'Seed' : 'Seeds', describeSeeds(seeds)],
@@ -23,6 +23,23 @@ export function describeJob(job: JobDefinition, environment: Environment, addres
         ['Scripts', scripts.length > 0 ? [...(job.scripts?.name ? [job.scripts.name] : []), ...scripts].join('\n') : 'None'],
         ['Output', `${outputPath}${sequence?.perSeedDirectory ? '\nEach seed in its own folder' : ''}`],
     ]);
+}
+
+function describeArtwork(artwork: Artwork): Array<[label: string, value: string]> {
+    if ('url' in artwork) return [['URL', artwork.url]];
+    if ('folder' in artwork) {
+        return [
+            ['Folder', artwork.folder],
+            ['Page', artwork.page],
+        ];
+    }
+    const {repo, ref, build, folder} = artwork.commit;
+    return [
+        ['Commit', `${ref}\nfrom ${repo}`],
+        ['Build', build ?? 'None'],
+        ['Host', folder ?? 'The whole repo'],
+        ['Page', artwork.page],
+    ];
 }
 
 function describeFrames(job: JobDefinition): string {

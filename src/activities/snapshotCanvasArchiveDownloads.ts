@@ -8,6 +8,8 @@ import {assertDirectoryWritable, composeEngineConfigURL, createZipArchive} from 
 import {assertCompletePng} from '../common/png';
 import {Chrome} from '../capture/chrome';
 import {startEveryDownload} from '../capture/downloads';
+import {hostFolder} from '../capture/fileServer';
+import {withPayload} from '../capture/payloads';
 import {publishFile} from '../capture/publish';
 import type {RenderFrame, TaskOrigin} from '../interfaces';
 import type {TaskResult} from '../jobs/types';
@@ -90,7 +92,7 @@ async function capture(params: RenderFrame, signal: AbortSignal, task: RunningTa
         await requireDrive(params.outputRootPath);
         await callDrive(() => assertDirectoryWritable(params.outputRootPath));
         directory = WorkerRun.current.makeCaptureDirectory();
-        const {timeToRender, png, zip} = await render(params, directory, signal, task.log);
+        const {timeToRender, png, zip} = await renderArtwork(params, directory, signal, task);
 
         // Chrome has closed by now, and the time spent here doesn't count towards the render limit.
         const frameSuffix = params.frame.isPadded ? `.${String(params.frame.index).padStart(params.frame.padding, '0')}` : '';
@@ -124,6 +126,20 @@ interface Rendered {
     png: string;
     // Only when the artwork downloaded files.
     zip?: string;
+}
+
+// Files that came with the job are hosted for as long as this frame renders.
+async function renderArtwork(params: RenderFrame, directory: string, signal: AbortSignal, {jobId, log}: RunningTask): Promise<Rendered> {
+    const {url, payloadPath} = params;
+    if (!payloadPath) return render(params, directory, signal, log);
+    return withPayload(payloadPath, jobId, signal, async folder => {
+        const server = await hostFolder(folder);
+        try {
+            return await render({...params, url: server.address + url}, directory, signal, log);
+        } finally {
+            await server.close();
+        }
+    });
 }
 
 // Renders in a new Chrome and leaves the finished files in the folder.

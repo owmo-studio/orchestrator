@@ -13,7 +13,8 @@ import {
     upsertMemo,
     workflowInfo,
 } from '@temporalio/workflow';
-import {DEFAULT_RENDER_DURATION_MS, QUEUE_WORKFLOW_ID} from '../constants';
+import {getPayloadPath} from '../common/payloads';
+import {DEFAULT_RENDER_DURATION_MS, PAYLOAD_REMOVAL_TIMEOUT, QUEUE_WORKFLOW_ID} from '../constants';
 import {perPool} from '../jobs/allocator';
 import {
     getDetails,
@@ -38,6 +39,7 @@ import {JOB_FILE_FORMAT} from '../jobs/types';
 import type {ScriptVariables} from '../interfaces';
 import type {JobDefinition, JobDetails, JobStatus, JobSummary, Pool, Priority, TaskFailure} from '../jobs/types';
 import {isHistoryLong} from './history';
+import {payloadRemoval} from './payloadRemoval';
 import {task, type Work} from './task';
 
 export interface JobInput {
@@ -294,6 +296,16 @@ export async function job({definition, version, carried}: JobInput): Promise<Job
             }
         }
 
+        // No task is left that could need the files.
+        if (!('url' in definition.renderer)) {
+            await startChild(payloadRemoval, {
+                workflowId: `${workflowId}/payload`,
+                args: [getPayloadPath(definition.outputPath, workflowId)],
+                workflowExecutionTimeout: PAYLOAD_REMOVAL_TIMEOUT,
+                parentClosePolicy: ParentClosePolicy.ABANDON,
+                memo: {job: workflowId, version},
+            }).catch(err => log.warn("The job's files were left behind", {error: String(err)}));
+        }
         isEnded = true;
         finishedAt = new Date().toISOString();
         publishSummary();
@@ -331,7 +343,7 @@ function describeWork(
             uuid: job.id,
             tag,
             seed: seed!,
-            url: renderer.url,
+            ...('url' in renderer ? {url: renderer.url} : {url: renderer.page, payloadPath: getPayloadPath(definition.outputPath, job.id)}),
             width,
             height,
             devicePixelRatio: renderer.devicePixelRatio,
