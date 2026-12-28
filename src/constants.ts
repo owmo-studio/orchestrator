@@ -46,6 +46,13 @@ export const MAX_SCRIPTS_SIZE = 100_000;
 export const MAX_SEED_LENGTH = 200;
 export const MAX_PADDING = 20;
 
+// In bytes, for all the files that a job brings along, before they are zipped. They are held in memory while they're packed.
+export const MAX_PAYLOAD_SIZE = 1_000_000_000;
+// How long a payload that can't be deleted, such as on a drive that's away, is tried again.
+export const PAYLOAD_REMOVAL_TIMEOUT = '30 days';
+// How often a worker looks for unpacked files of jobs that have ended.
+export const PAYLOAD_CHECK_INTERVAL_MS = 60 * 1000;
+
 // Lost Contact
 // How long an execute task or script can go without contact before its machine counts as lost. A frame on a
 // crashed machine waits this long before another machine can take it.

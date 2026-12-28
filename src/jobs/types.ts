@@ -28,12 +28,26 @@ export interface JobDefinition {
     // Render time allowed for each frame. Left out, it is the limit for the job's tag.
     frameTimeLimitMinutes?: number;
     // Settings for one kind of renderer, kept apart from the ones every job needs.
-    renderer: {
-        type: 'browser';
-        url: string;
-        devicePixelRatio: number;
-    };
+    renderer: {type: 'browser'; devicePixelRatio: number} & Artwork;
     scripts?: ScriptConfig;
+}
+
+// A page on a server that somebody keeps running, or files that go with the job and that each worker hosts for itself.
+export type Artwork = {url: string} | PackedArtwork;
+
+export type PackedArtwork = ({commit: Commit} | {folder: string}) & {
+    // The rest of the address, such as "/?samples=8".
+    page: string;
+};
+
+export interface Commit {
+    repo: string;
+    // A tag, a branch or a full hash. Always the full hash once the job is submitted.
+    ref: string;
+    // A command that makes the files, such as "npm ci && npm run build".
+    build?: string;
+    // The folder of the repo to host. All of it if left out.
+    folder?: string;
 }
 
 export const JOB_FILE_FORMAT = 2;

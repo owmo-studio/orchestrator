@@ -11,11 +11,24 @@ import {doesDirectoryExist, makeHashStringUsingPRNG} from '../common/helpers';
 import {findFreeFolder, getOutputRoot, listProjects, makeLabel} from '../common/outputRoot';
 import {getTemporalAddress, MissingSettingError} from '../common/temporalAddress';
 import type {ScriptConfig} from '../interfaces';
-import {checkJob, findFrameProblems, findSeedProblems, findURLProblems, InvalidJobError, readJobFile} from '../jobs/jobFile';
+import {
+    checkJob,
+    findCommitFolderProblems,
+    findFolderProblems,
+    findFrameProblems,
+    findPageProblems,
+    findRefProblems,
+    findRepoProblems,
+    findSeedProblems,
+    findURLProblems,
+    InvalidJobError,
+    readJobFile,
+} from '../jobs/jobFile';
 import {MAX_PADDING, MAX_SEEDS, MAX_SEQUENCES} from '../constants';
 import {Orchestrator} from '../jobs/orchestrator';
+import {PackingError} from '../jobs/payload';
 import {listScriptSets, readScriptSet, type ScriptSet} from '../jobs/scripts';
-import type {JobDefinition, Priority, Tag} from '../jobs/types';
+import type {Artwork, Commit, JobDefinition, Priority, Tag} from '../jobs/types';
 import {describeJob} from './describeJob';
 
 dotenv.config({quiet: true});
@@ -48,7 +61,10 @@ async function run() {
             console.log(`${styleText('yellow', 'This output folder already has a job. Files with the same name will be replaced.')}\n`);
         }
         if (!options.yes && !(await confirm({message: `Submit to ${environment}?`}))) return console.log('Nothing was submitted.');
-        await orchestrator.submit(definition, id);
+        // Packing can take a while, and stopping it has to leave nothing behind.
+        const stop = new AbortController();
+        process.once('SIGINT', () => stop.abort());
+        await orchestrator.submit(definition, id, {signal: stop.signal, onProgress: step => console.log(`${step}…`)});
         console.log(`\nSubmitted "${definition.name}" to ${environment} - ${id}\n`);
     } finally {
         await orchestrator.close();
@@ -75,11 +91,7 @@ async function askForJob(id: string, orchestrator: Orchestrator): Promise<JobDef
         ],
     });
 
-    const url = await input({
-        message: 'URL:',
-        required: true,
-        validate: url => answer(findURLProblems(url)),
-    });
+    const artwork = await askForArtwork();
 
     const project = await askForFolder();
     const labelText = await input({
@@ -190,9 +202,42 @@ async function askForJob(id: string, orchestrator: Orchestrator): Promise<JobDef
         sequence,
         width,
         height,
-        renderer: {type: 'browser', url, devicePixelRatio},
+        renderer: {type: 'browser', ...artwork, devicePixelRatio},
         scripts,
     });
+}
+
+async function askForArtwork(): Promise<Artwork> {
+    const kind = await select({
+        message: 'Where is the artwork?',
+        choices: [
+            {name: 'URL', value: 'url', description: 'On a server that keeps running until the job is done'},
+            {name: 'Git commit', value: 'commit', description: 'Built here and sent along, so nothing has to keep running'},
+            {name: 'Folder', value: 'folder', description: 'Files on this machine that are ready to host. They are sent along'},
+        ],
+    });
+    if (kind === 'url') return {url: await input({message: 'URL:', required: true, validate: url => answer(findURLProblems(url))})};
+    if (kind === 'folder') {
+        // Dragging a folder into the terminal adds a space after its path.
+        const folder = await input({message: 'Path of the folder:', required: true, validate: folder => answer(findFolderProblems(folder.trim()))});
+        return {folder: folder.trim(), page: await askForPage()};
+    }
+    const commit: Commit = {
+        repo: await input({message: 'Git repository:', required: true, validate: repo => answer(findRepoProblems(repo))}),
+        ref: await input({message: 'Tag, branch or full commit hash:', required: true, validate: ref => answer(findRefProblems(ref))}),
+    };
+    const build = await input({message: 'Build command, such as "npm ci && npm run build" (empty for none):'});
+    if (build.trim()) commit.build = build.trim();
+    const folder = await input({
+        message: 'Folder to host, such as "dist" (empty for the whole repo):',
+        validate: folder => answer(findCommitFolderProblems(folder.trim() || '.')),
+    });
+    if (folder.trim()) commit.folder = folder.trim();
+    return {commit, page: await askForPage()};
+}
+
+async function askForPage(): Promise<string> {
+    return input({message: 'Page, with its URL parameters:', required: true, default: '/', validate: page => answer(findPageProblems(page))});
 }
 
 // The project's folder. The job makes a folder of its own in it.
@@ -302,12 +347,12 @@ function makeSeeds(jobId: string, count: number): Array<string> {
 }
 
 run().catch(err => {
-    // Ctrl+C at a prompt is a choice, not an error.
-    if (err instanceof Error && err.name === 'ExitPromptError') {
+    // Ctrl+C is a choice, not an error.
+    if (err instanceof Error && ['ExitPromptError', 'AbortError'].includes(err.name)) {
         console.log('\nNothing was submitted.');
         process.exitCode = 130;
         return;
     }
-    console.error(err instanceof InvalidJobError || err instanceof MissingSettingError ? err.message : err);
+    console.error(err instanceof InvalidJobError || err instanceof MissingSettingError || err instanceof PackingError ? err.message : err);
     process.exitCode = 1;
 });

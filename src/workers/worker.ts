@@ -4,7 +4,16 @@ import {NativeConnection, Worker, WorkerOptions} from '@temporalio/worker';
 import * as dotenv from 'dotenv';
 import {parseArgs} from 'util';
 import {Chrome} from '../capture/chrome';
-import {executeScript, findClosedWorkflows, findOrphanedTasks, listOpenJobs, makeOutputDirectory, snapshotCanvasArchiveDownloads} from '../activities';
+import {
+    executeScript,
+    findClosedWorkflows,
+    findOrphanedTasks,
+    listOpenJobs,
+    makeOutputDirectory,
+    removePayload,
+    snapshotCanvasArchiveDownloads,
+} from '../activities';
+import {removeUnusedPayloads} from '../capture/payloads';
 import {getEnvironment} from '../common/environment';
 import {delay} from '../common/helpers';
 import {ignoreClosedTerminal, logProcessEvent, setTerminalTitle} from '../common/logging';
@@ -14,12 +23,13 @@ import {
     MAX_CORE_ACTIVITIES,
     MAX_SETUP_ACTIVITIES,
     MAX_WORKFLOW_TASKS,
+    PAYLOAD_CHECK_INTERVAL_MS,
     SHUTDOWN_GRACE_TIME,
     TASK_QUEUE_CORE,
     TASK_QUEUE_SCRIPT,
     TASK_QUEUE_SETUP,
 } from '../constants';
-import {ensureQueue} from '../jobs/lookup';
+import {ensureQueue, isWorkflowOpen} from '../jobs/lookup';
 import {getExecuteQueue, type WorkerReport} from '../jobs/types';
 import {keepAwake} from './keepAwake';
 import {installLogger} from './logger';
@@ -104,7 +114,7 @@ async function run(): Promise<void> {
         await Worker.create({
             connection,
             taskQueue: TASK_QUEUE_SETUP,
-            activities: {makeOutputDirectory},
+            activities: {makeOutputDirectory, removePayload},
             maxConcurrentActivityTaskExecutions: MAX_SETUP_ACTIVITIES,
             shutdownGraceTime: SHUTDOWN_GRACE_TIME,
         }),
@@ -128,6 +138,9 @@ async function run(): Promise<void> {
             }),
         );
     }
+
+    // If the server doesn't answer, the next check tries again.
+    setInterval(() => void removeUnusedPayloads(id => isWorkflowOpen(client, id)).catch(() => {}), PAYLOAD_CHECK_INTERVAL_MS).unref();
 
     keepAwake();
 
