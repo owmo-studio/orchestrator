@@ -4,6 +4,7 @@ import {formatDuration} from './format';
 import {selectOne, selectRange, toggle, type Selected} from './selection';
 import type {Column, Sort} from './sort';
 import {STATE_COLORS, StateLabel} from './StateLabel';
+import {TaskIcon} from './TaskIcon';
 import {drawStrip, type Run} from './strip';
 import type {Row} from './tree';
 
@@ -195,7 +196,8 @@ function TreeRow({row, grid, top, job, isOpen, isSelected, onOpen, onChoose, onM
             onContextMenu={onMenu}
             onDoubleClick={() => row.canOpen && onOpen(!isOpen)}
         >
-            <span role="gridcell" className="flex min-w-0 items-center" style={indent}>
+            {/* Only a job has a project, so other names can use that space too. */}
+            <span role="gridcell" aria-colspan={isJob ? 1 : 2} className={`flex min-w-0 items-center ${isJob ? '' : 'col-span-2'}`} style={indent}>
                 {row.canOpen ? (
                     <button
                         type="button"
@@ -224,14 +226,21 @@ function TreeRow({row, grid, top, job, isOpen, isSelected, onOpen, onChoose, onM
                 ) : (
                     <span className="w-5 flex-none" />
                 )}
+                {row.kind === 'task' && row.tasks.length === 1 && row.tasks[0].kind !== 'setup' && (
+                    <span className="mr-2 flex-none">
+                        <TaskIcon kind={row.tasks[0].kind} />
+                    </span>
+                )}
                 <span className={`truncate ${isJob ? 'text-[13px] font-medium text-zinc-100' : 'text-zinc-300'}`} title={row.name}>
                     {row.name}
                 </span>
                 <span className="ml-2 min-w-0 flex-shrink truncate text-[11px] text-zinc-400">{row.hint}</span>
             </span>
-            <span role="gridcell" className="truncate px-2 text-zinc-300" title={row.project}>
-                {row.project}
-            </span>
+            {isJob && (
+                <span role="gridcell" className="truncate px-2 text-zinc-300" title={row.project}>
+                    {row.project}
+                </span>
+            )}
             <span role="gridcell" className="truncate px-2">
                 {row.state && <StateLabel state={row.state} />}
             </span>

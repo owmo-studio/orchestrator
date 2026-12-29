@@ -1,5 +1,8 @@
 import type {JobSummary, WorkerStatus, WorkerTask} from '../../../src/client';
+import {Fragment} from 'react';
 import {formatDuration, listTags} from './format';
+import {TaskIcon} from './TaskIcon';
+import {describeWork} from './work';
 
 const COLUMNS =
     'grid grid-cols-[minmax(130px,17fr)_minmax(110px,13fr)_minmax(220px,38fr)_minmax(130px,14fr)_minmax(50px,6fr)_minmax(80px,9fr)_minmax(60px,7fr)] items-center gap-4 px-4';
@@ -30,9 +33,9 @@ export function Workers({workers, jobs, now}: Props) {
                     <span role="cell">
                         <WorkerState state={worker.state} />
                     </span>
-                    <span role="cell" className="flex flex-col gap-1">
+                    <span role="cell" className="flex min-w-0 flex-col gap-1">
                         {worker.running.map(task => (
-                            <span key={`${task.jobId}/${task.taskId}`}>{describeWork(task, jobs)}</span>
+                            <WorkPath key={`${task.jobId}/${task.taskId}`} task={task} jobs={jobs} />
                         ))}
                         {worker.running.length === 0 && (
                             <span className="text-zinc-400">{worker.state === 'lost-contact' ? 'It may be asleep, offline or crashed' : 'Nothing'}</span>
@@ -50,11 +53,28 @@ export function Workers({workers, jobs, now}: Props) {
     );
 }
 
-function describeWork({jobId, label, waitingFor}: WorkerTask, jobs: Array<JobSummary>): string {
-    const job = jobs.find(({id}) => id === jobId)?.name;
-    // The worker's own label can start with the job's name already.
-    const work = job && !label.startsWith(job) ? `${job}: ${label}` : label;
-    return waitingFor ? `${work}, waiting for ${waitingFor}` : work;
+// Such as "entropy › Study › Frame 12 › encode.sh". In a narrow window, a long name gives way before its place does.
+function WorkPath({task, jobs}: {task: WorkerTask; jobs: Array<JobSummary>}) {
+    const {kind, path, name} = describeWork(task, jobs);
+    const waiting = task.waitingFor && `Waiting for ${task.waitingFor}`;
+    return (
+        <span
+            className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-zinc-400"
+            title={[[...path, name].join(' › '), waiting].filter(Boolean).join('\n')}
+        >
+            {path.map((part, i) => (
+                <Fragment key={i}>
+                    <span className={`max-w-48 flex-none truncate ${i > 0 ? 'text-zinc-300' : ''}`}>{part}</span>
+                    <span aria-hidden className="text-zinc-500">
+                        ›
+                    </span>
+                </Fragment>
+            ))}
+            <TaskIcon kind={kind} />
+            <span className="min-w-0 truncate font-medium text-zinc-100">{name}</span>
+            {waiting && <span className="truncate">{waiting}</span>}
+        </span>
+    );
 }
 
 function WorkerState({state}: {state: WorkerStatus['state']}) {

@@ -165,6 +165,7 @@ Right-click a row to change it. Select several with Shift or Command to change t
 - Pausing a job and changing its priority also [flush the queue](#what-runs-next), so the change counts from the next task.
 - Changes and details need a running worker, like `npm run jobs`. The list of jobs doesn't.
 - Project, Status, Tag and Priority at the top choose which jobs show. A line above the list says when some are hidden. Changes never reach those.
+- A `>_` marks a script, and a picture marks a render. Workers shows where each one belongs, such as "entropy › Study › Frame 12 › encode.sh".
 - "Issue" is for something in the setup that holds work up without a failure. "No worker" means that no running worker executes the job's tag or runs its scripts. "No drive" means that a finished frame can't be saved. The rows above show it too.
 - Work that is lined up for a worker but hasn't started is "Queued". The rest is "Waiting".
 - "Elapsed" under Closed runs from the start of a job's first script or frame until the job ended, with any waiting in between.

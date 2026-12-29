@@ -3,6 +3,7 @@ import {CHUNK_SIZE, getFrameStates, type Chunk, type FrameView} from './frameLis
 import {formatDate, formatDuration, formatNumbers, getProject} from './format';
 import {buildCrew, findFramesLeft, findTasksLeft, listIssues, type Crew, type Issue} from './issues';
 import {isUniform, joinRuns, stripOfCounts, stripOfFrames, stripOfStates, type Run} from './strip';
+import {RENDER_TASK, SETUP_TASK} from './work';
 
 export type RowState = 'failing' | 'running' | 'queued' | 'waiting' | 'paused' | 'cancelling' | 'done' | 'skipped' | 'cancelled' | 'failed';
 
@@ -336,7 +337,7 @@ function describeOne(job: JobSummary, tasks: Array<Task>, state: RowState, {jobI
         jobId,
         sequence,
         name: isFrame ? `${isStill(first) ? 'Still' : 'Frame'} ${first.frame}` : nameTask(first),
-        hint: isFrame ? (isStill(first) ? (first.seed ?? '') : '') : hintTask(first),
+        hint: isFrame && isStill(first) ? (first.seed ?? '') : '',
         state,
         issues: listIssues(job, crew, findTasksLeft(tasks, crew), tasks),
         note: describeNow(current, now),
@@ -351,7 +352,7 @@ function describeOne(job: JobSummary, tasks: Array<Task>, state: RowState, {jobI
         key: `${jobId}/${task.id}/step`,
         level: level + 1,
         name: nameTask(task),
-        hint: hintTask(task),
+        hint: '',
         state: getState([task]),
         issues: listIssues(job, crew, findTasksLeft([task], crew), [task]),
         note: describeNow(task, now),
@@ -379,12 +380,9 @@ function countSteps(tasks: Array<Task>): FrameCounts {
 
 // A script's label is "pre script encode.sh" or "post script encode.sh".
 export function nameTask({kind, label}: Task): string {
-    if (kind === 'execute') return 'Render';
-    return kind === 'setup' ? 'Make the folder' : label.replace(/^\w+ script /, '');
+    if (kind === 'execute') return RENDER_TASK;
+    return kind === 'setup' ? SETUP_TASK : label.replace(/^\w+ script /, '');
 }
-
-// Rows are in the order they run, so it doesn't say whether it runs before or after the frames.
-const hintTask = ({kind}: Task) => (kind === 'script' ? 'script' : '');
 
 function describeNow({state, startedAt, retryAt, waitingFor}: Task, now: Date): string {
     if (state === 'failing') return retryAt ? `Tries again in ${formatDuration(Date.parse(retryAt) - now.getTime())}` : 'Tries again next';

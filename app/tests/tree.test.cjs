@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {buildRows, describeJobs, findOpenLists} = require('../src/window/tree');
+const {RENDER_TASK} = require('../src/window/work');
 const {describeLayout} = require('../src/window/frameList');
 const {counts, makeDetails, makeJob, makeTask, makeView, makeWorker, NOW, secondsAgo} = require('./data.cjs');
 
@@ -93,7 +94,7 @@ test('a frame with scripts opens, and shows how many of its tasks are done', () 
     const definition = {scripts: {frame: {post: [{}]}}};
     const data = {j1: load(job, [makeTask({frame: 1, state: 'done'}), script], {definition})};
     const rows = build({jobs: [job], data, open: ['j1', 'j1/1', 'j1/1/f1']});
-    assert.deepEqual(show(rows).slice(2), ['2|Frame 1|waiting|', '3|Render|done|', '3|grade.sh|waiting|']);
+    assert.deepEqual(show(rows).slice(2), ['2|Frame 1|waiting|', `3|${RENDER_TASK}|done|`, '3|grade.sh|waiting|']);
     assert.deepEqual([rows[2].frames.done, rows[2].frames.total, rows[3].frames], [1, 2, undefined]);
 });
 
