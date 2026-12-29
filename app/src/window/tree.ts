@@ -348,10 +348,8 @@ export function nameTask({kind, label}: Task): string {
     return kind === 'setup' ? 'Make the folder' : label.replace(/^\w+ script /, '');
 }
 
-function hintTask({kind, label}: Task): string {
-    if (kind !== 'script') return '';
-    return label.startsWith('pre') ? 'script before' : 'script after';
-}
+// Rows are in the order they run, so it doesn't say whether it runs before or after the frames.
+const hintTask = ({kind}: Task) => (kind === 'script' ? 'script' : '');
 
 function describeNow({state, startedAt, retryAt, waitingFor}: Task, now: Date): string {
     if (state === 'failing') return retryAt ? `Tries again in ${formatDuration(Date.parse(retryAt) - now.getTime())}` : 'Tries again next';
