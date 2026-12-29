@@ -2,7 +2,7 @@ import {useEffect, useState, type ReactNode} from 'react';
 import type {JobSummary, Task} from '../../../src/client';
 import {describeSelection, findPath} from './actions';
 import {api} from './api';
-import {formatDate, nameArtwork, plural} from './format';
+import {formatDate, formatDuration, nameArtwork, plural} from './format';
 import {CHUNK_SIZE, getFrameStates} from './frameList';
 import {STATE_COLORS} from './StateLabel';
 import {findLive, listKey, STATE_NAMES, type JobData, type Row} from './tree';
@@ -132,7 +132,8 @@ const describeIssues = (issues: Array<string>): Array<Fact> => (issues.length > 
 function describeJob(row: Row, job: JobSummary, data: JobData | undefined): Array<Fact> {
     const facts = describeCounts(row, data, null);
     facts.push(['Submitted', formatDate(job.submittedAt)]);
-    if (job.finishedAt) facts.push(['Finished', formatDate(job.finishedAt)]);
+    if (job.finishedAt) facts.push(['Ended', formatDate(job.finishedAt)]);
+    if (row.elapsed !== null) facts.push(['Elapsed', formatDuration(row.elapsed)]);
     facts.push(['Tag', <span className="capitalize">{job.tag}</span>]);
     facts.push(['Priority', <span className="capitalize">{job.priority}</span>]);
     const definition = data?.details?.definition;
@@ -151,13 +152,13 @@ function describeJob(row: Row, job: JobSummary, data: JobData | undefined): Arra
     return facts;
 }
 
-function describeTasks({state, issues, note, time, tasks}: Row): Array<Fact> {
+function describeTasks({state, issues, note, elapsed, tasks}: Row): Array<Fact> {
     const facts: Array<Fact> = [['Status', STATE_NAMES[state!]], ...describeIssues(issues)];
     if (note) facts.push(['Now', note]);
     if (tasks.length === 0) return facts;
     const machines = new Set(tasks.map(({machine}) => machine).filter(Boolean));
     if (machines.size > 0) facts.push(['Machine', [...machines].join(', ')]);
-    if (time) facts.push(['Took', time]);
+    if (elapsed !== null) facts.push(['Elapsed', formatDuration(elapsed)]);
     const finished = tasks.map(({finishedAt}) => finishedAt).filter(value => value !== null);
     if (finished.length === tasks.length && tasks.length === 1) facts.push([state === 'failing' ? 'Last failed' : 'Finished', formatDate(finished[0])]);
     const path = tasks.length === 1 || new Set(tasks.map(({frame}) => frame)).size === 1 ? tasks.find(({outputPath}) => outputPath)?.outputPath : null;

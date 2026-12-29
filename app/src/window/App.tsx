@@ -55,7 +55,7 @@ export function App({connection, onConnection}: {connection: Connection; onConne
     const polledJobs = isFinished ? finished : queue;
     const {value: jobs} = polledJobs;
     const {value: workers} = polledWorkers;
-    // So that Finished has something to show the first time too.
+    // So that Closed has something to show the first time too.
     const {refresh: loadFinished} = finished;
     useEffect(() => {
         if (isConnected) loadFinished();
@@ -95,9 +95,17 @@ export function App({connection, onConnection}: {connection: Connection; onConne
                 const isPartial = !isUniform(job.frames) && (running !== '' || done + failing + skipped > 0);
                 // Whether a job has scripts is only known from its details, and only matters when no worker runs those.
                 const needsPlaces = needsDetails || (!job.finishedAt && (isPartial || lacksScripts));
-                return {job, needsDetails, needsImage, needsPlaces, running, lists: isOpen ? findOpenLists(job.id, open) : []};
+                return {
+                    job,
+                    needsDetails,
+                    needsImage,
+                    needsPlaces,
+                    needsStart: job.finishedAt !== null,
+                    running,
+                    lists: isOpen ? findOpenLists(job.id, open) : [],
+                };
             })
-            .filter(({needsPlaces}) => needsPlaces)
+            .filter(({needsPlaces, needsStart}) => needsPlaces || needsStart)
             // What you look at comes first.
             .sort((a, b) => Number(b.needsDetails) - Number(a.needsDetails));
         void loader.load(wanted);
@@ -165,10 +173,10 @@ export function App({connection, onConnection}: {connection: Connection; onConne
             <header className="flex h-12 flex-none items-center gap-6 border-b border-white/10 px-4">
                 <nav aria-label="Views" className="flex h-full gap-5">
                     <Tab isOn={view === 'queue'} onClick={() => setView('queue')}>
-                        Queue
+                        Active
                     </Tab>
                     <Tab isOn={view === 'finished'} onClick={() => setView('finished')}>
-                        Finished
+                        Closed
                     </Tab>
                     <Tab isOn={view === 'workers'} onClick={() => setView('workers')}>
                         Workers
@@ -319,7 +327,7 @@ function Banner({text, onClose}: {text: string; onClose?: () => void}) {
 function describeEmpty(jobs: Array<JobSummary> | undefined, isFinished: boolean, hasError: boolean): string {
     if (!jobs) return hasError ? '' : 'Loading…';
     if (jobs.length > 0) return 'No jobs match.';
-    return isFinished ? 'No jobs have finished yet.' : 'The queue is empty.';
+    return isFinished ? 'No jobs are closed yet.' : 'No jobs are active.';
 }
 
 function describeWorkers(workers: Parameters<typeof Workers>[0]['workers']): string {

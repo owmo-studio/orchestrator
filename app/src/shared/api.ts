@@ -49,6 +49,8 @@ export interface Api {
     listWorkers(): Promise<Array<WorkerStatus>>;
     getJob(jobId: string): Promise<JobDetails>;
     listTasks(jobId: string, filter: TaskFilter): Promise<TaskPage>;
+    // When the first script or frame started. Null when that isn't known.
+    getStart(jobId: string): Promise<string | null>;
     // The image that was finished last.
     getLatestImage(jobId: string, framesDone: number): Promise<string | null>;
     previewSkip(tasks: Array<FailingTasks>): Promise<Array<SkipPreview>>;
@@ -68,6 +70,7 @@ export const API_METHODS = [
     'listWorkers',
     'getJob',
     'listTasks',
+    'getStart',
     'getLatestImage',
     'previewSkip',
     'change',

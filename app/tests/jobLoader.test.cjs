@@ -17,6 +17,7 @@ function setUp() {
             const tasks = sequence === null ? [makeTask({id: 'setup', kind: 'setup', sequence: null}), ...frames] : frames;
             return ask(`list ${sequence}`, {tasks: tasks.slice(offset, offset + limit), total: tasks.length});
         },
+        getStart: async id => ask(`start ${id}`, '2026-12-31T11:00:00Z'),
         getLatestImage: async () => ask('image', '/1.png'),
     };
     const loader = new JobLoader(
@@ -26,7 +27,9 @@ function setUp() {
     );
     lab.load = async ({needsDetails = true, needsImage = needsDetails, needsPlaces = needsDetails, running = '', lists = [null, 1]} = {}) => {
         lab.asked = [];
-        await loader.load([{job: lab.job, needsDetails, needsImage, needsPlaces, running, lists: lists.map(sequence => ({sequence, open: []}))}]);
+        await loader.load([
+            {job: lab.job, needsDetails, needsImage, needsPlaces, needsStart: false, running, lists: lists.map(sequence => ({sequence, open: []}))},
+        ]);
         return lab.asked;
     };
     return Object.assign(lab, {loader});
@@ -80,8 +83,10 @@ test('keeps what it has when no worker answers, and waits longer before it tries
 
 test('a request that comes while it is busy uses the newest one', async () => {
     const lab = setUp();
-    const first = lab.loader.load([{job: lab.job, needsDetails: true, needsImage: false, needsPlaces: false, running: '', lists: []}]);
-    await lab.loader.load([{job: lab.job, needsDetails: true, needsImage: false, needsPlaces: false, running: '', lists: [{sequence: 1, open: []}]}]);
+    const first = lab.loader.load([{job: lab.job, needsDetails: true, needsImage: false, needsPlaces: false, needsStart: false, running: '', lists: []}]);
+    await lab.loader.load([
+        {job: lab.job, needsDetails: true, needsImage: false, needsPlaces: false, needsStart: false, running: '', lists: [{sequence: 1, open: []}]},
+    ]);
     await first;
     assert.ok(lab.asked.includes('list 1'));
 });
@@ -99,4 +104,25 @@ test('a closed job only asks where its frames are, and not too often', async () 
     assert.deepEqual(await lab.load(closed), []);
     lab.time += 10_000;
     assert.deepEqual(await lab.load(closed), ['job', 'list 1']);
+});
+
+test('asks once when a finished job started, after what is more urgent', async () => {
+    const lab = setUp();
+    const finished = id => ({job: makeJob({id, finishedAt: '2026-12-31T12:00:00Z'}), needsStart: true, running: '', lists: []});
+    const all = ['a', 'b', 'c'].map(finished);
+    lab.error = 'No worker answered';
+    await lab.loader.load(all);
+    // The others wouldn't get an answer either, and each would take a while.
+    assert.deepEqual(lab.asked, ['start a']);
+    lab.error = undefined;
+    lab.time += 15_000;
+    lab.asked = [];
+    const first = lab.loader.load(all);
+    await lab.loader.load([...all, {...finished('d'), needsStart: false, needsDetails: true}]);
+    await first;
+    assert.deepEqual(lab.asked, ['job', 'start a', 'start b', 'start c']);
+    assert.equal(lab.data.b.startedAt, '2026-12-31T11:00:00Z');
+    lab.asked = [];
+    await lab.loader.load(all);
+    assert.deepEqual(lab.asked, []);
 });

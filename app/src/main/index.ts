@@ -3,7 +3,7 @@ import {app, BrowserWindow, clipboard, ipcMain} from 'electron';
 import {findTemporalAddress, getEnvironment, VERSION} from '../../../src/client';
 import {API_METHODS, CHANGE_SERVER, CHANNEL, type Answer, type Api, type Connection} from '../shared/api';
 import {getPreview, showInFinder} from './files';
-import {change, getLatestImage, messageOf, previewSkip} from './jobs';
+import {change, getLatestImage, getStart, messageOf, previewSkip} from './jobs';
 import {setAppMenu, showMenu} from './menus';
 import {Server} from './server';
 import {parseAddress, SettingsFile} from './settings';
@@ -57,6 +57,7 @@ const api: Api = {
     listWorkers: () => getServer().listWorkers(),
     getJob: async jobId => (await getServer().open()).getJob(jobId),
     listTasks: async (jobId, filter) => (await getServer().open()).listTasks(jobId, filter),
+    getStart: async jobId => getStart(await getServer().open(), jobId),
     getLatestImage: async (jobId, framesDone) => getLatestImage(await getServer().open(), jobId, framesDone),
     previewSkip: async tasks => previewSkip(await getServer().open(), tasks),
     change: async request => change(await getServer().open(), request),

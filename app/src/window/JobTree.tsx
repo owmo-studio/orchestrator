@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState, type KeyboardEvent, type MouseEvent} from 'react';
 import type {FrameCounts, JobSummary, TaskState} from '../../../src/client';
+import {formatDuration} from './format';
 import {selectOne, selectRange, toggle, type Selected} from './selection';
 import type {Column, Sort} from './sort';
 import {STATE_COLORS, StateLabel} from './StateLabel';
@@ -12,9 +13,9 @@ const HEADER_HEIGHT = 28;
 const MARGIN = 10;
 // Only the queue has issues. A finished job has none left.
 const QUEUE_COLUMNS =
-    'grid grid-cols-[minmax(176px,32fr)_minmax(76px,11fr)_minmax(98px,12fr)_minmax(84px,10fr)_minmax(124px,28fr)_minmax(80px,8fr)_minmax(68px,8fr)_minmax(60px,7fr)_36px] items-center';
+    'grid grid-cols-[minmax(176px,32fr)_minmax(76px,11fr)_minmax(98px,12fr)_minmax(84px,10fr)_minmax(124px,28fr)_minmax(80px,8fr)_minmax(72px,8fr)_36px] items-center';
 const FINISHED_COLUMNS =
-    'grid grid-cols-[minmax(176px,32fr)_minmax(84px,12fr)_minmax(126px,16fr)_minmax(140px,28fr)_minmax(84px,8fr)_minmax(74px,8fr)_minmax(84px,11fr)_36px] items-center';
+    'grid grid-cols-[minmax(168px,30fr)_minmax(76px,10fr)_minmax(98px,11fr)_minmax(112px,22fr)_minmax(80px,8fr)_minmax(68px,7fr)_minmax(118px,12fr)_minmax(72px,8fr)_36px] items-center';
 
 interface Props {
     rows: Array<Row>;
@@ -41,7 +42,7 @@ export function JobTree({rows, jobs, open, selected, isFinished, sort, empty, on
     }, []);
     const byId = new Map(jobs.map(job => [job.id, job]));
     const grid = isFinished ? FINISHED_COLUMNS : QUEUE_COLUMNS;
-    const columns: Array<[Column | null, string]> = [
+    const columns: Array<[Column, string]> = [
         ['name', 'Job'],
         ['project', 'Project'],
         ['status', 'Status'],
@@ -49,8 +50,12 @@ export function JobTree({rows, jobs, open, selected, isFinished, sort, empty, on
         ['progress', 'Progress'],
         ['tag', 'Tag'],
         ['priority', 'Priority'],
-        // Jobs in the queue have no time of their own, so there is nothing to sort.
-        isFinished ? ['finished', 'Finished'] : [null, 'Took'],
+        ...(isFinished
+            ? ([
+                  ['finished', 'Ended'],
+                  ['elapsed', 'Elapsed'],
+              ] satisfies Array<[Column, string]>)
+            : []),
     ];
     const choices = rows.filter(({kind}) => kind !== 'message');
     const order = choices.map(({key}) => key);
@@ -108,13 +113,6 @@ export function JobTree({rows, jobs, open, selected, isFinished, sort, empty, on
                 style={{height: HEADER_HEIGHT}}
             >
                 {columns.map(([column, title], i) => {
-                    if (!column) {
-                        return (
-                            <span key={title} role="columnheader" className="truncate px-2">
-                                {title}
-                            </span>
-                        );
-                    }
                     const order = sort?.column === column ? sort.order : undefined;
                     return (
                         <span key={column} role="columnheader" aria-sort={order ?? 'none'} className="h-full min-w-0">
@@ -257,9 +255,16 @@ function TreeRow({row, grid, top, job, isOpen, isSelected, onOpen, onChoose, onM
             <span role="gridcell" className="truncate px-2 capitalize">
                 {job?.priority}
             </span>
-            <span role="gridcell" className="truncate px-2 tabular-nums">
-                {row.time}
-            </span>
+            {grid === FINISHED_COLUMNS && (
+                <>
+                    <span role="gridcell" className="truncate px-2 tabular-nums">
+                        {row.finished}
+                    </span>
+                    <span role="gridcell" className="truncate px-2 tabular-nums">
+                        {row.elapsed !== null && formatDuration(row.elapsed)}
+                    </span>
+                </>
+            )}
             <span role="gridcell">
                 <button
                     type="button"

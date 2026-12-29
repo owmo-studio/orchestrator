@@ -24,6 +24,8 @@ export interface JobData {
     details?: JobDetails;
     error?: string;
     lists: Record<string, {view: FrameView; error?: string}>;
+    // When its first script or frame started. Null when that isn't known.
+    startedAt?: string | null;
     latestImage?: string | null;
 }
 
@@ -54,7 +56,10 @@ export interface Row {
     // The state of its frames in their order. Comes with `frames`.
     strip?: Array<Run>;
     note: string;
-    time: string;
+    // When a job ended.
+    finished?: string;
+    // How long it took once it was over, in milliseconds.
+    elapsed: number | null;
     canOpen: boolean;
     // The tasks this row stands for. Empty for a job or sequence, which stand for everything inside them.
     tasks: Array<Task>;
@@ -103,7 +108,8 @@ function describeJob(job: JobSummary, data: JobData | undefined, running: Array<
         frames: job.frames,
         strip: stripOfJob(job, data),
         note: job.paused && job.status === 'needs-attention' ? 'Paused' : '',
-        time: job.finishedAt ? formatDate(job.finishedAt, now) : '',
+        finished: job.finishedAt ? formatDate(job.finishedAt, now) : undefined,
+        elapsed: job.finishedAt && data?.startedAt ? Date.parse(job.finishedAt) - Date.parse(data.startedAt) : null,
         canOpen: true,
         tasks: [],
     };
@@ -180,7 +186,7 @@ function describeSequence(
         frames,
         strip: stripOfFrames(frames, lists[listKey(sequence)]?.view, findLive(details, sequence)),
         note: '',
-        time: '',
+        elapsed: null,
         canOpen: true,
         tasks: [],
     };
@@ -197,7 +203,7 @@ function describeMessage(id: string, level: number, text: string, jobId = id): R
         hint: '',
         issues: [],
         note: '',
-        time: '',
+        elapsed: null,
         canOpen: false,
         tasks: [],
     };
@@ -294,7 +300,7 @@ function describeChunk(
         frames: states && counts,
         strip: states && stripOfStates(states),
         note: '',
-        time: '',
+        elapsed: null,
         canOpen: true,
         tasks,
     };
@@ -334,7 +340,7 @@ function describeOne(job: JobSummary, tasks: Array<Task>, state: RowState, {jobI
         state,
         issues: listIssues(job, crew, findTasksLeft(tasks, crew), tasks),
         note: describeNow(current, now),
-        time: getTimeTaken(tasks),
+        elapsed: getElapsed(tasks),
         ...(tasks.length > 1 && {frames: countSteps(tasks), strip: stripOfStates(tasks.map(task => task.state))}),
         canOpen: tasks.length > 1,
         tasks,
@@ -349,7 +355,7 @@ function describeOne(job: JobSummary, tasks: Array<Task>, state: RowState, {jobI
         state: getState([task]),
         issues: listIssues(job, crew, findTasksLeft([task], crew), [task]),
         note: describeNow(task, now),
-        time: getTimeTaken([task]),
+        elapsed: getElapsed([task]),
         frames: undefined,
         strip: undefined,
         canOpen: false,
@@ -387,8 +393,8 @@ function describeNow({state, startedAt, retryAt, waitingFor}: Task, now: Date): 
     return startedAt ? `${formatDuration(now.getTime() - Date.parse(startedAt))} so far` : '';
 }
 
-function getTimeTaken(tasks: Array<Task>): string {
+function getElapsed(tasks: Array<Task>): number | null {
     const taken = tasks.filter(({state, startedAt, finishedAt}) => state === 'done' && startedAt && finishedAt);
-    if (taken.length === 0 || tasks.some(({state}) => state !== 'done')) return '';
-    return formatDuration(taken.reduce((sum, {startedAt, finishedAt}) => sum + Date.parse(finishedAt!) - Date.parse(startedAt!), 0));
+    if (taken.length === 0 || tasks.some(({state}) => state !== 'done')) return null;
+    return taken.reduce((sum, {startedAt, finishedAt}) => sum + Date.parse(finishedAt!) - Date.parse(startedAt!), 0);
 }

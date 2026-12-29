@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {change, getLatestImage, previewSkip} = require('../src/main/jobs');
+const {change, getLatestImage, getStart, previewSkip} = require('../src/main/jobs');
 const {makeTask} = require('./data.cjs');
 
 const page = tasks => ({tasks, total: tasks.length});
@@ -21,6 +21,16 @@ test('takes the newest image from the latest frames', async () => {
     const jobs = fakeJobs({listTasks: async () => page([done(1, 0, 9000), done(2, 1000, 4000)])});
     assert.deepEqual(await getLatestImage(jobs, 'j1', 2), '/1.png');
     assert.deepEqual(await getLatestImage(fakeJobs({listTasks: async () => page([])}), 'j1', 0), null);
+});
+
+test('a job starts with its first script or frame, not with its folder', async () => {
+    const start = tasks => getStart(fakeJobs({listTasks: async () => page(tasks)}), 'j1');
+    const task = (frame, startedAt, kind = 'execute') => makeTask({frame, kind, state: 'done', startedAt});
+    const folder = task(null, '2026-12-31T08:00:00Z', 'setup');
+    assert.equal(await start([folder, task(1, '2026-12-31T10:00:05Z'), task(2, '2026-12-31T10:00:00Z')]), '2026-12-31T10:00:00Z');
+    assert.equal(await start([folder]), null);
+    // Orchestrator forgets the times of the first tasks of a very long job.
+    assert.equal(await start([folder, task(1, null), task(2, '2026-12-31T10:00:00Z')]), null);
 });
 
 test('pausing and changing priority also take back work that has not started', async () => {

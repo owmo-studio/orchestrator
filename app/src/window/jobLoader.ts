@@ -20,6 +20,8 @@ export interface Wanted {
     needsDetails: boolean;
     // Loads the newest image, for the side panel.
     needsImage: boolean;
+    // Loads when a finished job started. There can be many of those, so everything else goes first.
+    needsStart: boolean;
     // Loads the state of every frame, for the strips of the job and its sequences.
     needsPlaces: boolean;
     // What workers run of it now. A closed job is only loaded again when this or its counts change.
@@ -42,9 +44,10 @@ export class JobLoader {
     readonly #loaded = new Map<string, Loaded>();
     #isBusy = false;
     #isStale = false;
+    #startFailedAt = -Infinity;
 
     constructor(
-        readonly api: Pick<Api, 'getJob' | 'listTasks' | 'getLatestImage'>,
+        readonly api: Pick<Api, 'getJob' | 'listTasks' | 'getLatestImage' | 'getStart'>,
         readonly onChange: (data: Record<string, JobData>) => void,
         readonly now: () => number = Date.now,
     ) {}
@@ -61,6 +64,11 @@ export class JobLoader {
             do {
                 this.#isStale = false;
                 for (const item of this.#wanted) await this.#loadJob(item);
+                for (const {job, needsStart} of this.#wanted) {
+                    // What was asked for meanwhile is more urgent.
+                    if (this.#isStale) break;
+                    if (needsStart) await this.#loadStart(job.id);
+                }
             } while (this.#isStale);
         } finally {
             this.#isBusy = false;
@@ -75,9 +83,26 @@ export class JobLoader {
         }
     }
 
+    // It never changes, so it's asked once. When one gets no answer, the others wouldn't either.
+    async #loadStart(id: string): Promise<void> {
+        const {data} = this.#find(id);
+        if (data.startedAt !== undefined || this.now() - this.#startFailedAt < TRY_AGAIN_MS) return;
+        try {
+            data.startedAt = await this.api.getStart(id);
+            this.#publish();
+        } catch {
+            this.#startFailedAt = this.now();
+        }
+    }
+
+    #find(id: string): Loaded {
+        const loaded = this.#loaded.get(id) ?? {data: {lists: {}}, detailsAt: -Infinity, lists: {}, listFailedAt: {}};
+        this.#loaded.set(id, loaded);
+        return loaded;
+    }
+
     async #loadJob({job, lists, needsDetails, needsImage, needsPlaces, running}: Wanted): Promise<void> {
-        const loaded = this.#loaded.get(job.id) ?? {data: {lists: {}}, detailsAt: -Infinity, lists: {}, listFailedAt: {}};
-        this.#loaded.set(job.id, loaded);
+        const loaded = this.#find(job.id);
         const {data} = loaded;
         if (needsDetails || needsPlaces) {
             const version = JSON.stringify([job, running]);

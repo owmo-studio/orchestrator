@@ -145,7 +145,7 @@ For plain data in scripts, use `npm run -s jobs -- list --json`.
 
 ### Render Manager
 
-A Mac app that shows the same jobs in a window. It lists the queue, the finished jobs and the workers. Open a job to see its sequences and frames, with 100 frames to a group in longer sequences, and click a row for its errors, its latest image and its settings.
+A Mac app that shows the same jobs in a window. "Active" lists the jobs that are open, "Closed" the ones that are done, cancelled or failed, and "Workers" the workers. Open a job to see its sequences and frames, with 100 frames to a group in longer sequences, and click a row for its errors, its latest image and its settings.
 
 ```bash
 npm run app:install
@@ -167,6 +167,7 @@ Right-click a row to change it. Select several with Shift or Command to change t
 - Project, Status, Tag and Priority at the top choose which jobs show. A line above the list says when some are hidden. Changes never reach those.
 - "Issue" is for something in the setup that holds work up without a failure. "No worker" means that no running worker executes the job's tag or runs its scripts. "No drive" means that a finished frame can't be saved. The rows above show it too.
 - Work that is lined up for a worker but hasn't started is "Queued". The rest is "Waiting".
+- "Elapsed" under Closed runs from the start of a job's first script or frame until the job ended, with any waiting in between.
 - Click a column heading to sort by it, again to turn it around, and once more for the order the jobs run in.
 
 To keep it in your Applications folder, run `npm run app:package` and open the `.dmg` in `app/release`. That app asks for the production server's address when it first opens. Apple hasn't signed it, so build it on the Mac that uses it.

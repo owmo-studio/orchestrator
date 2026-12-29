@@ -47,6 +47,19 @@ test('finished jobs sort by when they finished', () => {
     assert.deepEqual(ids(list), ['12', '11', '10']);
 });
 
+test('finished jobs sort by how long they took, with unknown ones last', () => {
+    const finishedAt = '2026-12-30T12:00:00Z';
+    const finished = ['a', 'b', 'c'].map(id => makeJob({id, status: 'done', finishedAt}));
+    const data = {b: {lists: {}, startedAt: '2026-12-30T11:00:00Z'}, c: {lists: {}, startedAt: '2026-12-30T11:59:00Z'}};
+    const rows = describeJobs({jobs: finished, data, workers: [], now: NOW});
+    assert.deepEqual(
+        rows.map(({row}) => row.elapsed),
+        [null, 3_600_000, 60_000],
+    );
+    assert.deepEqual(ids(sortJobs(rows, {column: 'elapsed', order: 'ascending'})), ['c', 'b', 'a']);
+    assert.deepEqual(ids(sortJobs(rows, {column: 'elapsed', order: 'descending'})), ['b', 'c', 'a']);
+});
+
 test('what is inside a job stays below it', () => {
     const own = {...data, j1: {details: makeDetails(jobs[0]), lists: {}}};
     const rows = buildRows(sortJobs(described, {column: 'name', order: 'ascending'}), {data: own, workers: [], open: new Set(['j1']), now: NOW});

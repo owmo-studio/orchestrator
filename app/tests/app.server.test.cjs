@@ -102,14 +102,19 @@ test('shows a job down to its frames, and retries and skips what fails', async t
     await dialog.getByRole('button', {name: 'Skip', exact: true}).click();
     await waitFor(async () => (await getJob(id)).status === 'done', 'the job');
 
-    // It leaves the queue, and is under Finished.
+    // It leaves Active, and is under Closed.
     await ui.row('Study').waitFor({state: 'detached'});
-    await ui.page.getByRole('button', {name: 'Finished'}).click();
+    await ui.page.getByRole('button', {name: 'Closed'}).click();
     await ui.hasState('Study', 'Done');
+    await ui.page.getByRole('columnheader', {name: 'Elapsed'}).waitFor();
+    await ui
+        .row('Study')
+        .getByText(/^(\d+ m )?\d+ s$/)
+        .waitFor();
     assert.deepEqual(await ui.openMenu('Study'), ['Study', 'Show in Finder', 'Copy path']);
     await ui.pick('Copy path');
     await waitFor(async () => (await ui.app.evaluate(({clipboard}) => clipboard.readText())).endsWith('project/Study'), 'the copied path');
-    await ui.page.getByRole('button', {name: 'Queue'}).click();
+    await ui.page.getByRole('button', {name: 'Active'}).click();
 });
 
 test('pauses, resumes, changes priority and cancels, and takes back work that was handed out', async t => {
@@ -233,7 +238,7 @@ test('switching shows the last known state at once, even when the server is slow
     await lab.orchestrator.cancel(old);
     await waitFor(async () => (await getJob(old)).status === 'cancelled', 'the cancelled job');
     await submit({name: 'Current'});
-    // Opened after both jobs exist, so Finished is filled before anyone looks at it.
+    // Opened after both jobs exist, so Closed is filled before anyone looks at it.
     const slow = await openApp({address: server.address, userData: makeFolder('slow-user')});
     t.after(() => slow.app.close());
     await slow.row('Current').waitFor();
@@ -254,12 +259,12 @@ test('switching shows the last known state at once, even when the server is slow
     const soon = {timeout: 1000};
     const {page} = slow;
     await slow.row('Current').click();
-    await page.getByRole('button', {name: 'Finished'}).click();
+    await page.getByRole('button', {name: 'Closed'}).click();
     await slow.row('Old').waitFor(soon);
     assert.equal(await slow.row('Current').count(), 0);
     await page.getByRole('button', {name: 'Workers'}).click();
     await page.getByText('No workers are running. Start one').waitFor(soon);
-    await page.getByRole('button', {name: 'Queue'}).click();
+    await page.getByRole('button', {name: 'Active'}).click();
     await slow.row('Current').waitFor(soon);
     assert.equal(await slow.row('Current').getAttribute('aria-selected'), 'true');
 
