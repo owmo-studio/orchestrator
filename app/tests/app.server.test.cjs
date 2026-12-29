@@ -261,7 +261,7 @@ test('switching shows the last known state at once, even when the server is slow
     assert.deepEqual(slow.problems, []);
 });
 
-test('draws only the rows in view of a long list', async t => {
+test('splits a long sequence into chunks, and draws only the rows in view', async t => {
     await finish(t);
     lab.run = async id => {
         if (Number(id.split('/')[1]) % 2) throw new Error('odd');
@@ -269,6 +269,11 @@ test('draws only the rows in view of a long list', async t => {
     await submit({name: 'Stripes', seeds: ['s'], sequence: frames(120)});
     await ui.open('Stripes');
     await ui.open('Sequence 1');
+    // A long sequence is in chunks, which say how far they are before they are opened.
+    await ui.hasState('Frames 1–100', 'Needs attention');
+    await ui.row('Frames 101–120').waitFor();
+    assert.equal(await ui.row('Frame 1').count(), 0);
+    await ui.open('Frames 1–100');
     await ui.row('Frame 1').waitFor();
     await waitFor(async () => Number(await ui.page.getByRole('treegrid').getAttribute('aria-rowcount')) > 80, 'many rows');
     assert.ok((await ui.page.locator('[role=row][id]').count()) < 60);

@@ -1,5 +1,5 @@
 // What the window can ask the main process for. Everything that crosses is plain data.
-import type {Environment, JobDetails, JobSummary, Priority, Task, WorkerStatus} from '../../../src/client';
+import type {Environment, JobDetails, JobSummary, Priority, TaskFilter, TaskPage, WorkerStatus} from '../../../src/client';
 
 // Failing tasks of one job. Null means every one the job has.
 export interface FailingTasks {
@@ -30,12 +30,6 @@ export interface SkipPreview {
     also: Array<string>;
 }
 
-export interface TaskList {
-    tasks: Array<Task>;
-    // Higher than the number of tasks when there are too many to show.
-    total: number;
-}
-
 export interface RecentFrames {
     // How long they took on average, in milliseconds. Null when that isn't known yet.
     averageTime: number | null;
@@ -61,8 +55,7 @@ export interface Api {
     listJobs(finished: boolean): Promise<Array<JobSummary>>;
     listWorkers(): Promise<Array<WorkerStatus>>;
     getJob(jobId: string): Promise<JobDetails>;
-    // The tasks of one sequence, or the ones outside every sequence. A job of stills has only those.
-    listTasks(jobId: string, sequence: number | null): Promise<TaskList>;
+    listTasks(jobId: string, filter: TaskFilter): Promise<TaskPage>;
     getRecentFrames(jobId: string, framesDone: number): Promise<RecentFrames>;
     previewSkip(tasks: Array<FailingTasks>): Promise<Array<SkipPreview>>;
     change(change: Change): Promise<ChangeResult>;

@@ -1,6 +1,7 @@
-import type {FrameCounts, JobDetails, JobSummary, SequenceSummary, Task, WorkerStatus} from '../../../src/client';
-import type {RecentFrames, TaskList} from '../shared/api';
-import {formatDate, formatDuration, formatEstimate, formatNumbers, getProject, plural} from './format';
+import type {FrameCounts, JobDetails, JobSummary, SequenceSummary, Task, TaskState, WorkerStatus} from '../../../src/client';
+import type {RecentFrames} from '../shared/api';
+import {CHUNK_SIZE, type Chunk, type FrameView} from './frameList';
+import {formatDate, formatDuration, formatEstimate, formatNumbers, getProject} from './format';
 
 export type RowState = 'attention' | 'failing' | 'rendering' | 'running' | 'waiting' | 'paused' | 'cancelling' | 'done' | 'skipped' | 'cancelled' | 'failed';
 
@@ -22,11 +23,19 @@ export const STATE_NAMES: Record<RowState, string> = {
 export interface JobData {
     details?: JobDetails;
     error?: string;
-    lists: Record<string, {list?: TaskList; error?: string}>;
+    lists: Record<string, {view: FrameView; error?: string}>;
     recent?: RecentFrames;
 }
 
 export const listKey = (sequence: number | null) => (sequence === null ? 'job' : `${sequence}`);
+
+// Reads which lists of a job are open, and which chunks of those, from the keys of the open rows.
+export function findOpenLists(jobId: string, open: ReadonlySet<string>): Array<{sequence: number | null; open: Array<number>}> {
+    const keys = [...open].filter(key => key.startsWith(`${jobId}/`)).map(key => key.slice(jobId.length + 1));
+    const listChunks = (list: string) => keys.filter(key => key.startsWith(`${list}/c`)).map(key => Number(key.slice(list.length + 2)));
+    const sequences = keys.filter(key => /^\d+$/.test(key)).map(Number);
+    return [null, ...sequences].map(sequence => ({sequence, open: listChunks(listKey(sequence))}));
+}
 
 export interface Row {
     // Stays the same while the job runs, so a row stays open and selected.
@@ -113,28 +122,19 @@ const showEstimate = (ms: number | null) => (ms === null ? '' : formatEstimate(m
 function listInside(job: JobSummary, data: JobData | undefined, open: ReadonlySet<string>, now: Date): Array<Row> {
     const details = data?.details;
     if (!details) return [describeMessage(job.id, 1, data?.error ?? 'Loading…')];
-    const live = new Map([...details.active, ...details.failing].map(task => [task.id, task]));
-    const list = (sequence: number | null, level: number): Array<Row> => {
-        const {list: loaded, error} = data.lists[listKey(sequence)] ?? {};
-        if (!loaded) return [describeMessage(`${job.id}/${listKey(sequence)}`, level, error ?? 'Loading…', job.id)];
-        const rows = groupTasks(
-            loaded.tasks.map(task => updateTask(task, live, job)),
-            {jobId: job.id, sequence, level, open, now},
-        );
-        const more = loaded.total - loaded.tasks.length;
-        return more > 0 ? [...rows, describeMessage(`${job.id}/${listKey(sequence)}/more`, level, `${plural(more, 'more task')} not shown`, job.id)] : rows;
-    };
+    const list = (sequence: number | null, level: number): Inside =>
+        listTasks(job, details, data.lists[listKey(sequence)], {jobId: job.id, sequence, level, open, now});
     // What was loaded before stays, with the reason why it isn't newer.
     const problem = data.error ? [describeMessage(job.id, 1, data.error)] : [];
-    if (!details.definition.sequence) return [...problem, ...list(null, 1)];
-    const own = list(null, 1);
-    // Scripts that run after all the sequences go below them.
-    const isAfter = (row: Row) => row.tasks[0]?.label.startsWith('post');
+    const {before, frames, after} = list(null, 1);
+    if (!details.definition.sequence) return [...problem, ...before, ...frames, ...after];
     const sequences = details.sequences.flatMap(sequence => {
         const row = describeSequence(job, sequence, details, data.recent);
-        return open.has(row.key) ? [row, ...list(sequence.sequence, 2)] : [row];
+        if (!open.has(row.key)) return [row];
+        const inside = list(sequence.sequence, 2);
+        return [row, ...inside.before, ...inside.frames, ...inside.after];
     });
-    return [...problem, ...own.filter(row => !isAfter(row)), ...sequences, ...own.filter(isAfter)];
+    return [...problem, ...before, ...sequences, ...after];
 }
 
 // The list of tasks is loaded less often than what is running and failing.
@@ -179,44 +179,98 @@ interface Place {
     now: Date;
 }
 
-const SHARED_STATES: ReadonlySet<RowState> = new Set(['done', 'waiting', 'skipped']);
+interface Inside {
+    before: Array<Row>;
+    frames: Array<Row>;
+    after: Array<Row>;
+}
 
-// Frames in a row with the same state share a line, so a long sequence stays short. What fails or runs always has its own.
-function groupTasks(tasks: Array<Task>, place: Place): Array<Row> {
-    const rows: Array<Row> = [];
-    const frames: Array<{state: RowState; tasks: Array<Task>}> = [];
-    for (const task of tasks) {
-        const last = frames.at(-1);
-        if (task.frame !== null && last?.tasks[0].frame === task.frame) last.tasks.push(task);
-        else frames.push({state: 'waiting', tasks: [task]});
-    }
-    for (const group of frames) group.state = getState(group.tasks);
+// Lists tasks the way the job is laid out, so a row never moves, splits or joins others while the job runs.
+function listTasks(job: JobSummary, details: JobDetails, loaded: JobData['lists'][string] | undefined, place: Place): Inside {
+    const {jobId, sequence, level, open} = place;
+    const message = (text: string, id = ''): Row => describeMessage(`${jobId}/${listKey(sequence)}${id}`, level, text, jobId);
+    if (!loaded) return {before: [message('Loading…')], frames: [], after: []};
+    const {view, error} = loaded;
+    const {layout, chunks} = view;
+    const isAll = !details.definition.sequence;
+    const live = new Map([...details.active, ...details.failing].filter(task => isAll || task.sequence === sequence).map(task => [task.id, task]));
+    const describe = (tasks: Array<Task>, own: Place) => {
+        const current = tasks.map(task => updateTask(task, live, job));
+        const state = endState(getState(current), job);
+        // Making a folder only matters while it goes wrong.
+        return current[0].kind !== 'setup' || state === 'failing' ? describeOne(current, state, own) : [];
+    };
+    const listFrames = (chunk: Chunk | undefined, own: Place, id: string): Array<Row> => {
+        if (!chunk?.tasks) return [{...message(error ?? 'Loading…', id), level: own.level}];
+        const rows: Array<Row> = [];
+        for (let i = 0; i < chunk.tasks.length; i += layout.tasksPerFrame) rows.push(...describe(chunk.tasks.slice(i, i + layout.tasksPerFrame), own));
+        return rows;
+    };
+    const frames = (): Array<Row> => {
+        if (layout.frames.length === 0) return [];
+        if (chunks.length === 1) return listFrames(chunks[0], place, '');
+        const liveFrames = groupByFrame(live.values());
+        return Array.from(chunks, (chunk, i) => {
+            const row = describeChunk(job, view, i, liveFrames, place);
+            return open.has(row.key) ? [row, ...listFrames(chunk, {...place, level: level + 1}, `/${i}`)] : [row];
+        }).flat();
+    };
+    const problem = error && chunks.length !== 1 ? [message(error)] : [];
+    return {
+        before: [...problem, ...view.head.flatMap(task => describe([task], place))],
+        frames: frames(),
+        after: view.tail.flatMap(task => describe([task], place)),
+    };
+}
 
-    const counts: Partial<Record<RowState, number>> = {};
-    for (let first = 0; first < frames.length;) {
-        const {state, tasks: own} = frames[first];
-        let end = first + 1;
-        if (own[0].frame !== null && SHARED_STATES.has(state)) {
-            while (end < frames.length && frames[end].tasks[0].frame !== null && frames[end].state === state) end++;
-        }
-        const group = frames.slice(first, end);
-        first = end;
-        if (group.length === 1) {
-            // Making a folder only matters while it goes wrong.
-            if (own[0].kind !== 'setup' || state === 'failing') rows.push(...describeOne(own, state, place));
-            continue;
-        }
-        const number = (counts[state] = (counts[state] ?? 0) + 1);
-        const row = describeRange(
-            group.map(frame => frame.tasks),
-            state,
-            number,
-            place,
-        );
-        rows.push(row);
-        if (place.open.has(row.key)) rows.push(...group.flatMap(frame => describeOne(frame.tasks, state, {...place, level: place.level + 1})));
-    }
-    return rows;
+export function groupByFrame(tasks: Iterable<Task>): Map<number, Array<Task>> {
+    const frames = new Map<number, Array<Task>>();
+    for (const task of tasks) if (task.frame !== null) frames.set(task.frame, [...(frames.get(task.frame) ?? []), task]);
+    return frames;
+}
+
+// The state of every frame in a chunk. What runs and fails now wins over what was loaded earlier.
+export function getFrameStates({chunks, rest, layout}: FrameView, index: number, live: Map<number, Array<Task>>): Array<TaskState> | undefined {
+    const states = chunks[index]?.states;
+    if (!states && !rest) return undefined;
+    return layout.frames.slice(index * CHUNK_SIZE, (index + 1) * CHUNK_SIZE).map((frame, i) => {
+        const own = live.get(frame);
+        if (own) return ['failing', 'running'].find((state): state is TaskState => own.some(task => task.state === state)) ?? 'queued';
+        const state = states ? states[i] : rest!;
+        return state === 'done' || state === 'skipped' ? state : 'waiting';
+    });
+}
+
+function describeChunk(job: JobSummary, view: FrameView, index: number, live: Map<number, Array<Task>>, {jobId, sequence, level}: Place): Row {
+    const numbers = view.layout.frames.slice(index * CHUNK_SIZE, (index + 1) * CHUNK_SIZE);
+    const states = getFrameStates(view, index, live);
+    const counts: FrameCounts = {total: numbers.length, waiting: 0, active: 0, failing: 0, skipped: 0, done: 0};
+    for (const state of states ?? []) counts[state === 'running' || state === 'queued' ? 'active' : state]++;
+    let state: RowState = 'waiting';
+    if (counts.failing > 0) state = 'attention';
+    else if (states?.includes('running')) state = 'rendering';
+    else if (counts.skipped === counts.total) state = 'skipped';
+    else if (counts.done + counts.skipped === counts.total) state = 'done';
+    return {
+        key: `${jobId}/${listKey(sequence)}/c${index}`,
+        level,
+        kind: 'frames',
+        jobId,
+        sequence,
+        name: `${sequence === null ? 'Still' : 'Frame'}${numbers.length > 1 ? 's' : ''} ${formatNumbers(numbers)}`,
+        hint: '',
+        state: states && endState(state, job),
+        frames: states && counts,
+        note: '',
+        time: '',
+        canOpen: true,
+        tasks: numbers.flatMap(frame => live.get(frame) ?? []),
+    };
+}
+
+// Nothing waits any more in a job that was stopped.
+function endState(state: RowState, {finishedAt, status}: JobSummary): RowState {
+    return state === 'waiting' && finishedAt && (status === 'cancelled' || status === 'failed') ? status : state;
 }
 
 function getState(tasks: Array<Task>): RowState {
@@ -230,24 +284,6 @@ function getState(tasks: Array<Task>): RowState {
 }
 
 const isStill = ({sequence}: Task) => sequence === null;
-
-function describeRange(frames: Array<Array<Task>>, state: RowState, number: number, {jobId, sequence, level}: Place): Row {
-    const still = isStill(frames[0][0]);
-    return {
-        key: `${jobId}/${listKey(sequence)}/${state}-${number}`,
-        level,
-        kind: 'frames',
-        jobId,
-        sequence,
-        name: `${still ? 'Stills' : 'Frames'} ${formatNumbers(frames.map(([task]) => task.frame!))}`,
-        hint: plural(frames.length, still ? 'seed' : 'frame'),
-        state,
-        note: '',
-        time: '',
-        canOpen: true,
-        tasks: frames.flat(),
-    };
-}
 
 // One frame with the scripts that belong to it, or one task of its own.
 function describeOne(tasks: Array<Task>, state: RowState, {jobId, sequence, level, open, now}: Place): Array<Row> {
@@ -265,6 +301,7 @@ function describeOne(tasks: Array<Task>, state: RowState, {jobId, sequence, leve
         state,
         note: describeNow(current, now),
         time: getTimeTaken(tasks),
+        ...(tasks.length > 1 && {frames: countSteps(tasks)}),
         canOpen: tasks.length > 1,
         tasks,
     };
@@ -278,10 +315,24 @@ function describeOne(tasks: Array<Task>, state: RowState, {jobId, sequence, leve
         state: getState([task]),
         note: describeNow(task, now),
         time: getTimeTaken([task]),
+        frames: undefined,
         canOpen: false,
         tasks: [task],
     }));
     return [row, ...steps];
+}
+
+// For a frame with scripts, its progress is how many of its tasks are done.
+function countSteps(tasks: Array<Task>): FrameCounts {
+    const count = (...states: Array<TaskState>) => tasks.filter(({state}) => states.includes(state)).length;
+    return {
+        total: tasks.length,
+        waiting: count('waiting'),
+        active: count('running', 'queued'),
+        failing: count('failing'),
+        skipped: count('skipped'),
+        done: count('done'),
+    };
 }
 
 // A script's label is "pre script encode.sh" or "post script encode.sh".

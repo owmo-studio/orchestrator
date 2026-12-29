@@ -145,7 +145,7 @@ For plain data in scripts, use `npm run -s jobs -- list --json`.
 
 ### Render Manager
 
-A Mac app that shows the same jobs in a window. It lists the queue, the finished jobs and the workers. Open a job to see its sequences and frames, and click a row for its errors, its latest image and its settings.
+A Mac app that shows the same jobs in a window. It lists the queue, the finished jobs and the workers. Open a job to see its sequences and frames, with 100 frames to a group in longer sequences, and click a row for its errors, its latest image and its settings.
 
 ```bash
 npm run app:install

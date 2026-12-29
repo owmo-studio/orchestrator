@@ -1,33 +1,9 @@
-import type {Orchestrator, Task, TaskFilter} from '../../../src/client';
-import type {Change, ChangeResult, FailingTasks, RecentFrames, SkipPreview, TaskList} from '../shared/api';
+import type {Orchestrator, Task} from '../../../src/client';
+import type {Change, ChangeResult, FailingTasks, RecentFrames, SkipPreview} from '../shared/api';
 
-const PAGE_SIZE = 500;
-// Each page makes a worker read the job again, and no one reads this many rows.
-const MAX_TASKS = 10_000;
 const RECENT_FRAMES = 20;
 
 export type Jobs = Pick<Orchestrator, 'getJob' | 'listTasks' | 'retry' | 'skip' | 'previewSkip' | 'pause' | 'resume' | 'cancel' | 'setPriority' | 'flush'>;
-
-export async function listTasks(jobs: Jobs, jobId: string, sequence: number | null): Promise<TaskList> {
-    if (sequence !== null) return readPages(jobs, jobId, {sequence});
-    const {definition} = await jobs.getJob(jobId);
-    if (!definition.sequence) return readPages(jobs, jobId, {});
-    // A job runs its own tasks before and after all of its sequences, so only the ends of the list are needed.
-    const {pre = [], post = []} = definition.scripts?.work ?? {};
-    const start = await jobs.listTasks(jobId, {limit: 1 + pre.length});
-    const end = post.length > 0 ? await jobs.listTasks(jobId, {offset: start.total - post.length, limit: post.length}) : {tasks: []};
-    const tasks = [...start.tasks, ...end.tasks];
-    return {tasks, total: tasks.length};
-}
-
-async function readPages(jobs: Jobs, jobId: string, filter: TaskFilter): Promise<TaskList> {
-    const tasks: Array<Task> = [];
-    for (;;) {
-        const page = await jobs.listTasks(jobId, {...filter, offset: tasks.length, limit: PAGE_SIZE});
-        tasks.push(...page.tasks);
-        if (page.tasks.length === 0 || tasks.length >= Math.min(page.total, MAX_TASKS)) return {tasks, total: page.total};
-    }
-}
 
 export async function getRecentFrames(jobs: Jobs, jobId: string, framesDone: number): Promise<RecentFrames> {
     const {tasks} = await jobs.listTasks(jobId, {states: ['done'], offset: Math.max(0, framesDone - RECENT_FRAMES), limit: RECENT_FRAMES * 2});

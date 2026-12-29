@@ -223,7 +223,7 @@ function TreeRow({row, top, job, isOpen, isSelected, onOpen, onChoose, onMenu}: 
                 {row.state && <StateLabel state={row.state} />}
             </span>
             <span role="gridcell" className="flex min-w-0 items-center gap-2 px-2">
-                {row.frames && <Progress frames={row.frames} />}
+                {row.frames && <Progress frames={row.frames} color={LEVEL_COLORS[row.level]} />}
                 {row.note && (
                     <span className="truncate text-[11px] text-zinc-400" title={row.note}>
                         {row.note}
@@ -256,20 +256,23 @@ function TreeRow({row, top, job, isOpen, isSelected, onOpen, onChoose, onMenu}: 
     );
 }
 
-function Progress({frames: {total, done, failing, skipped}}: {frames: FrameCounts}) {
+// Each level has its own, so a chunk isn't mistaken for its sequence. Red and grey mean the same on all of them.
+const LEVEL_COLORS = ['bg-blue-400', 'bg-teal-400', 'bg-lime-400', 'bg-fuchsia-400'];
+
+function Progress({frames: {total, done, failing, skipped}, color}: {frames: FrameCounts; color: string}) {
     const parts = [
-        [done, 'bg-blue-400'],
+        [done, color],
         [failing, 'bg-red-400'],
         [skipped, 'bg-zinc-500'],
     ] as const;
     return (
         <>
             <span aria-hidden className="flex h-1.5 min-w-8 flex-1 overflow-hidden rounded-full bg-white/10">
-                {parts.map(([count, color]) => (
-                    <span key={color} className={color} style={{width: `${(count / Math.max(1, total)) * 100}%`}} />
+                {parts.map(([count, own]) => (
+                    <span key={own} className={own} style={{width: `${(count / Math.max(1, total)) * 100}%`}} />
                 ))}
             </span>
-            <span className="text-right text-[11px] tabular-nums">
+            <span className="min-w-14 text-right text-[11px] tabular-nums">
                 {done}/{total}
             </span>
         </>

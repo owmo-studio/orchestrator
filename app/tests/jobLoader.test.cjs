@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {JobLoader} = require('../src/window/jobLoader');
-const {counts, makeDetails, makeJob} = require('./data.cjs');
+const {counts, makeDetails, makeJob, makeTask} = require('./data.cjs');
 
 function setUp() {
     const lab = {asked: [], time: 0, data: {}, job: makeJob({frames: counts({total: 5, done: 1})}), details: {}, error: undefined};
@@ -12,7 +12,11 @@ function setUp() {
     };
     const api = {
         getJob: async () => ask('job', makeDetails(lab.job, lab.details)),
-        listTasks: async (_, sequence) => ask(`list ${sequence}`, {tasks: [], total: 0}),
+        listTasks: async (_, {sequence = null, offset, limit}) => {
+            const frames = [1, 2, 3, 4, 5].map(frame => makeTask({frame, state: frame <= lab.job.frames.done ? 'done' : 'waiting'}));
+            const tasks = sequence === null ? [makeTask({id: 'setup', kind: 'setup', sequence: null}), ...frames] : frames;
+            return ask(`list ${sequence}`, {tasks: tasks.slice(offset, offset + limit), total: tasks.length});
+        },
         getRecentFrames: async () => ask('recent', {averageTime: 1000, latestPath: null}),
     };
     const loader = new JobLoader(
@@ -20,9 +24,9 @@ function setUp() {
         data => (lab.data = data),
         () => lab.time,
     );
-    lab.load = async ({needsDetails = true, sequences = [null, 1]} = {}) => {
+    lab.load = async ({needsDetails = true, lists = [null, 1]} = {}) => {
         lab.asked = [];
-        await loader.load([{job: lab.job, needsDetails, sequences}]);
+        await loader.load([{job: lab.job, needsDetails, lists: lists.map(sequence => ({sequence, open: []}))}]);
         return lab.asked;
     };
     return Object.assign(lab, {loader});
@@ -45,7 +49,7 @@ test('loads a list again when its tasks changed, and not the others', async () =
 
 test('a closed job only loads its latest frames, and a finished one never loads again', async () => {
     const lab = setUp();
-    assert.deepEqual(await lab.load({needsDetails: false, sequences: []}), ['recent']);
+    assert.deepEqual(await lab.load({needsDetails: false, lists: []}), ['recent']);
     lab.job = {...lab.job, finishedAt: '2026-12-31T12:00:00Z'};
     await lab.load();
     lab.time += 60_000;
@@ -77,8 +81,8 @@ test('keeps what it has when no worker answers, and waits longer before it tries
 
 test('a request that comes while it is busy uses the newest one', async () => {
     const lab = setUp();
-    const first = lab.loader.load([{job: lab.job, needsDetails: true, sequences: []}]);
-    await lab.loader.load([{job: lab.job, needsDetails: true, sequences: [1]}]);
+    const first = lab.loader.load([{job: lab.job, needsDetails: true, lists: []}]);
+    await lab.loader.load([{job: lab.job, needsDetails: true, lists: [{sequence: 1, open: []}]}]);
     await first;
     assert.ok(lab.asked.includes('list 1'));
 });

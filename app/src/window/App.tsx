@@ -13,7 +13,7 @@ import {JobTree} from './JobTree';
 import {NOTHING, type Selected} from './selection';
 import {nextSort, sortJobs, type Sort} from './sort';
 import {ServerDialog} from './ServerDialog';
-import {buildRows, describeJobs, type JobData} from './tree';
+import {buildRows, describeJobs, findOpenLists, type JobData} from './tree';
 import {usePoller} from './usePoller';
 import {Workers} from './Workers';
 
@@ -75,8 +75,7 @@ export function App({connection, onConnection}: {connection: Connection; onConne
         const wanted = (jobs ?? [])
             .map((job): Wanted => {
                 const isOpen = open.has(job.id);
-                const sequences = [...open].filter(key => key.startsWith(`${job.id}/`)).map(key => Number(key.slice(job.id.length + 1)));
-                return {job, needsDetails: isOpen || isInUse.has(job.id), sequences: isOpen ? [null, ...sequences.filter(Number.isInteger)] : []};
+                return {job, needsDetails: isOpen || isInUse.has(job.id), lists: isOpen ? findOpenLists(job.id, open) : []};
             })
             // A job that only waits has nothing to load for its closed row.
             .filter(({job, needsDetails}) => needsDetails || job.status === 'running' || job.status === 'needs-attention');

@@ -50,11 +50,11 @@ test('finished jobs sort by when they finished', () => {
 });
 
 test('what is inside a job stays below it', () => {
-    const own = {...data, j1: {details: makeDetails(jobs[0]), lists: {job: {list: {tasks: [], total: 0}}}}};
+    const own = {...data, j1: {details: makeDetails(jobs[0]), lists: {}}};
     const rows = buildRows(sortJobs(described, {column: 'name', order: 'ascending'}), {data: own, open: new Set(['j1']), now: NOW});
     assert.deepEqual(
         rows.map(({key}) => key),
-        ['j3', 'j2', 'j1', 'j1/1'],
+        ['j3', 'j2', 'j1', 'j1/job/message', 'j1/1'],
     );
 });
 

@@ -1,9 +1,9 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {change, getRecentFrames, listTasks, previewSkip} = require('../src/main/jobs');
+const {change, getRecentFrames, previewSkip} = require('../src/main/jobs');
 const {makeTask} = require('./data.cjs');
 
-const page = (tasks, {offset = 0, limit = 500} = {}) => ({tasks: tasks.slice(offset, offset + limit), total: tasks.length});
+const page = tasks => ({tasks, total: tasks.length});
 
 function fakeJobs(overrides) {
     const calls = [];
@@ -14,35 +14,6 @@ function fakeJobs(overrides) {
     const names = ['retry', 'skip', 'pause', 'resume', 'cancel', 'setPriority', 'flush'];
     return {calls, ...Object.fromEntries(names.map(name => [name, record(name)])), ...overrides};
 }
-
-test('reads every page of a long sequence', async () => {
-    const tasks = Array.from({length: 1201}, (_, frame) => makeTask({frame}));
-    const asked = [];
-    const jobs = fakeJobs({listTasks: async (_, filter) => (asked.push(filter), page(tasks, filter))});
-    assert.equal((await listTasks(jobs, 'j1', 1)).tasks.length, 1201);
-    assert.deepEqual(
-        asked.map(({offset, sequence}) => [offset, sequence]),
-        [
-            [0, 1],
-            [500, 1],
-            [1000, 1],
-        ],
-    );
-});
-
-test("only reads the ends of the list for a job's own scripts", async () => {
-    const own = (id, kind) => makeTask({id, kind, sequence: null});
-    const tasks = [own('setup', 'setup'), own('pre1', 'script'), ...Array.from({length: 5000}, (_, frame) => makeTask({frame})), own('post1', 'script')];
-    const jobs = fakeJobs({
-        getJob: async () => ({definition: {sequence: {}, scripts: {work: {pre: [{}], post: [{}]}}}}),
-        listTasks: async (_, filter) => page(tasks, filter),
-    });
-    const {tasks: found} = await listTasks(jobs, 'j1', null);
-    assert.deepEqual(
-        found.map(({id}) => id),
-        ['setup', 'pre1', 'post1'],
-    );
-});
 
 test('takes the average time and the newest image from the latest frames', async () => {
     const done = (frame, start, end) =>

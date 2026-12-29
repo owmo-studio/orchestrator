@@ -3,7 +3,8 @@ import type {JobSummary, Task} from '../../../src/client';
 import {describeSelection, findPath} from './actions';
 import {api} from './api';
 import {formatDate, nameArtwork, plural} from './format';
-import {STATE_NAMES, type JobData, type Row, type RowState} from './tree';
+import {CHUNK_SIZE} from './frameList';
+import {getFrameStates, groupByFrame, listKey, STATE_NAMES, type JobData, type Row, type RowState} from './tree';
 
 interface Props {
     rows: Array<Row>;
@@ -35,9 +36,9 @@ function OneRow({row, job, data}: {row: Row; job: JobSummary; data: JobData | un
             <Heading title={row.name} text={isJob ? row.project! : [job.name, row.hint].filter(Boolean).join(', ')} />
             <Errors tasks={failing} />
             {image?.endsWith('.png') && <Preview path={image} />}
-            {row.kind === 'sequence' && <FrameMap tasks={data?.lists[`${row.sequence}`]?.list?.tasks ?? []} />}
+            {(row.kind === 'sequence' || row.kind === 'frames') && <FrameMap row={row} data={data} />}
             <Facts
-                facts={isJob ? describeJob(row, job, data) : row.kind === 'sequence' ? describeCounts(row, data, findPath(row, job, data)) : describeTasks(row)}
+                facts={isJob ? describeJob(row, job, data) : row.kind === 'task' ? describeTasks(row) : describeCounts(row, data, findPath(row, job, data))}
             />
         </>
     );
@@ -102,11 +103,14 @@ function Facts({facts}: {facts: Array<Fact>}) {
     );
 }
 
-function describeCounts({state, frames, sequence}: Row, data: JobData | undefined, path: string | null): Array<Fact> {
-    const {done, failing, skipped, waiting, active} = frames!;
+const NO_FRAMES = {total: 0, done: 0, failing: 0, skipped: 0, waiting: 0, active: 0};
+
+function describeCounts({kind, state, frames, sequence, tasks}: Row, data: JobData | undefined, path: string | null): Array<Fact> {
+    const {done, failing, skipped, waiting, active} = frames ?? NO_FRAMES;
     // Work that was handed out but that no worker has started counts as waiting.
     const isRendering = (task: Task) => task.kind === 'execute' && task.state === 'running' && (sequence === null || task.sequence === sequence);
-    const rendering = Math.min(active, data?.details?.active.filter(isRendering).length ?? 0);
+    const own = kind === 'frames' ? tasks : (data?.details?.active ?? []);
+    const rendering = Math.min(active, own.filter(isRendering).length);
     const counts: Array<[string, number]> = [
         ['Done', done],
         ['Failing', failing],
@@ -115,7 +119,7 @@ function describeCounts({state, frames, sequence}: Row, data: JobData | undefine
         ['Skipped', skipped],
     ];
     return [
-        ['Status', STATE_NAMES[state!]],
+        ['Status', state ? STATE_NAMES[state] : 'Unknown'],
         ...counts.filter(([, count]) => count > 0).map(([name, count]): Fact => [name, plural(count, 'frame')]),
         ...(path ? [['Output', path] satisfies Fact] : []),
     ];
@@ -168,15 +172,22 @@ const MAP_COLORS: Record<Task['state'], string> = {
 };
 const MAX_MAP = 2000;
 
-function FrameMap({tasks}: {tasks: Array<Task>}) {
-    const frames = tasks.filter(({kind}) => kind === 'execute').slice(0, MAX_MAP);
-    if (frames.length === 0) return null;
+function FrameMap({row, data}: {row: Row; data: JobData | undefined}) {
+    const view = data?.lists[listKey(row.sequence)]?.view;
+    if (!view || !data?.details) return null;
+    const {active, failing} = data.details;
+    const live = groupByFrame([...active, ...failing].filter(task => row.sequence === null || task.sequence === row.sequence));
+    const only = row.kind === 'frames' ? Number(row.key.split('/c').at(-1)) : undefined;
+    const chunks = only === undefined ? [...view.chunks.keys()].slice(0, MAX_MAP / CHUNK_SIZE) : [only];
     const names: Partial<Record<Task['state'], RowState>> = {running: 'rendering', queued: 'waiting'};
+    const frames = chunks.flatMap(chunk =>
+        (getFrameStates(view, chunk, live) ?? []).map((state, i) => ({frame: view.layout.frames[chunk * CHUNK_SIZE + i], state})),
+    );
     return (
-        <div role="img" aria-label="Every frame, first to last" className="grid grid-cols-[repeat(24,minmax(0,1fr))] gap-0.5">
-            {frames.map(({id, frame, state}) => (
+        <div role="img" aria-label="Every frame, first to last" className="grid grid-cols-[repeat(25,minmax(0,1fr))] gap-0.5">
+            {frames.map(({frame, state}) => (
                 <span
-                    key={id}
+                    key={frame}
                     title={`Frame ${frame}: ${STATE_NAMES[names[state] ?? (state as RowState)]}`}
                     className={`aspect-square rounded-[2px] ${MAP_COLORS[state]}`}
                 />

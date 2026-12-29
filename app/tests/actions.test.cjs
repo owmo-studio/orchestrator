@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {buildMenu, describeSelection} = require('../src/window/actions');
 const {buildRows, describeJobs} = require('../src/window/tree');
-const {counts, makeDetails, makeJob, makeTask, NOW} = require('./data.cjs');
+const {counts, makeDetails, makeJob, makeTask, makeView, NOW} = require('./data.cjs');
 
 const failing = [2, 3].map(frame => makeTask({frame, state: 'failing', error: 'broken'}));
 const done = makeTask({frame: 1, state: 'done', outputPath: '/drive/project/study/1.png'});
@@ -11,7 +11,10 @@ const second = makeJob({id: 'j2', name: 'Other', status: 'paused', paused: true}
 const finished = makeJob({id: 'j3', name: 'Old', status: 'done', finishedAt: NOW.toISOString()});
 const jobs = [job, second, finished];
 const tasks = [done, ...failing];
-const data = {j1: {details: makeDetails(job, {failing}), lists: {job: {list: {tasks: [], total: 0}}, 1: {list: {tasks, total: 3}}}}};
+const definition = {seeds: ['a'], sequence: {frames: '1-3', perSeedDirectory: false}};
+const setup = makeTask({id: 'setup', kind: 'setup', sequence: null, state: 'done'});
+const lists = {job: {view: makeView(definition, null, [setup])}, 1: {view: makeView(definition, 1, tasks)}};
+const data = {j1: {details: makeDetails(job, {failing, definition}), lists}};
 const rows = buildRows(describeJobs({jobs, data, workers: [], now: NOW}), {data, open: new Set(['j1', 'j1/1']), now: NOW});
 const select = (...names) =>
     describeSelection(

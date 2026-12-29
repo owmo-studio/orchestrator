@@ -1,16 +1,19 @@
-import type {JobSummary} from '../../../src/client';
+import type {JobDetails, JobSummary} from '../../../src/client';
 import type {Api} from '../shared/api';
 import {messageOf} from './api';
+import {describeLayout, FrameList} from './frameList';
 import {listKey, type JobData} from './tree';
 
 const REFRESH_MS = 5000;
 // A question that no worker answers takes ten seconds, and holds up the others.
 const TRY_AGAIN_MS = 15_000;
+// The rest of a long list waits for the next round, so other jobs get their turn.
+const MAX_REQUESTS = 20;
 
 export interface Wanted {
     job: JobSummary;
-    // Which lists of tasks to load. Null means the ones outside every sequence.
-    sequences: Array<number | null>;
+    // Which lists of tasks to load, and which of their chunks are open. Null means the tasks outside every sequence.
+    lists: Array<{sequence: number | null; open: Array<number>}>;
     // Without this, only the latest frames are loaded, for the time left.
     needsDetails: boolean;
 }
@@ -20,7 +23,8 @@ interface Loaded {
     detailsFor?: string;
     detailsAt: number;
     recentFor?: number;
-    listsFor: Record<string, {version: string; at: number}>;
+    lists: Record<string, FrameList>;
+    listFailedAt: Record<string, number>;
 }
 
 // Loads what the window shows about jobs, one question at a time. Each question makes a worker read a whole job again,
@@ -63,8 +67,8 @@ export class JobLoader {
         }
     }
 
-    async #loadJob({job, sequences, needsDetails}: Wanted): Promise<void> {
-        const loaded = this.#loaded.get(job.id) ?? {data: {lists: {}}, detailsAt: -Infinity, listsFor: {}};
+    async #loadJob({job, lists, needsDetails}: Wanted): Promise<void> {
+        const loaded = this.#loaded.get(job.id) ?? {data: {lists: {}}, detailsAt: -Infinity, lists: {}, listFailedAt: {}};
         this.#loaded.set(job.id, loaded);
         const {data} = loaded;
         if (needsDetails) {
@@ -83,20 +87,7 @@ export class JobLoader {
                 this.#publish();
             }
         }
-        for (const sequence of data.details && !data.error ? sequences : []) {
-            const key = listKey(sequence);
-            const version = this.#describeList(data, sequence, job);
-            const current = data.lists[key];
-            const last = loaded.listsFor[key];
-            if (last?.version === version && !(current?.error && this.now() - last.at >= TRY_AGAIN_MS)) continue;
-            try {
-                data.lists[key] = {list: await this.api.listTasks(job.id, sequence)};
-            } catch (err) {
-                data.lists[key] = {...current, error: messageOf(err)};
-            }
-            loaded.listsFor[key] = {version, at: this.now()};
-            this.#publish();
-        }
+        for (const {sequence, open} of data.details && !data.error ? lists : []) await this.#loadList(loaded, data.details!, sequence, open);
         if (job.frames.done > 0 && loaded.recentFor !== job.frames.done) {
             loaded.recentFor = job.frames.done;
             // It's only an estimate and a preview, so the window does without them.
@@ -105,13 +96,34 @@ export class JobLoader {
         }
     }
 
-    // Changes whenever a list would.
-    #describeList({details}: JobData, sequence: number | null, job: JobSummary): string {
-        const {sequences, active, failing, definition} = details!;
-        const own = [...active, ...failing].filter(task => task.sequence === sequence).map(({id, state, failures}) => [id, state, failures]);
-        const summary =
-            definition.sequence && sequence === null ? sequences.every(({status}) => status === 'done') : sequences.find(item => item.sequence === sequence);
-        return JSON.stringify([own, summary, job.finishedAt]);
+    async #loadList(loaded: Loaded, details: JobDetails, sequence: number | null, open: Array<number>): Promise<void> {
+        const key = listKey(sequence);
+        const {lists} = loaded.data;
+        if (this.now() - (loaded.listFailedAt[key] ?? -Infinity) < TRY_AGAIN_MS) return;
+        const list = (loaded.lists[key] ??= new FrameList(describeLayout(details.definition, sequence)));
+        const isAll = !details.definition.sequence;
+        const live = [...details.active, ...details.failing].filter(task => isAll || task.sequence === sequence);
+        list.update(details.sequences.find(item => item.sequence === sequence)?.frames, live, open);
+        const publish = (error?: string) => {
+            lists[key] = {view: list.getView(), error};
+            this.#publish();
+        };
+        // What is known without asking shows right away.
+        publish(lists[key]?.error);
+        try {
+            for (let i = 0; i < MAX_REQUESTS; i++) {
+                const request = list.next();
+                if (!request) break;
+                const page = await this.api.listTasks(details.id, {...request, ...(sequence !== null && {sequence})});
+                list.add(request, page.tasks, page.total);
+                publish();
+            }
+            delete loaded.listFailedAt[key];
+            if (lists[key].error) publish();
+        } catch (err) {
+            loaded.listFailedAt[key] = this.now();
+            publish(messageOf(err));
+        }
     }
 
     #publish(): void {
