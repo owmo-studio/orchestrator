@@ -16,6 +16,8 @@ build({
         directories: {output: 'release'},
         // The build in out/ has everything in it.
         files: ['out/**', 'package.json', '!node_modules'],
+        // Made from build/icon.svg.
+        icon: 'build/icon.png',
         npmRebuild: false,
         publish: null,
         mac: {category: 'public.app-category.graphics-design', target: 'dmg', identity: '-', hardenedRuntime: false, notarize: false},

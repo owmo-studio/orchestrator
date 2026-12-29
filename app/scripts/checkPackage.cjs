@@ -1,5 +1,6 @@
-// Opens the packaged app like on a new Mac: it asks for the server's address, and remembers it.
+// Opens the packaged app like on a new Mac: it asks for the server's address, and remembers it. Closing its window quits it.
 const assert = require('node:assert/strict');
+const {once} = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -41,7 +42,9 @@ async function main() {
         const second = await open(userData);
         await second.page.getByText(ADDRESS).waitFor();
         assert.equal(await second.page.getByRole('dialog').count(), 0);
-        await second.app.close();
+        const exited = once(second.app.process(), 'exit', {signal: AbortSignal.timeout(10_000)});
+        await second.app.evaluate(({BrowserWindow}) => setTimeout(() => BrowserWindow.getAllWindows()[0].close()));
+        await exited;
     } finally {
         fs.rmSync(userData, {recursive: true, force: true});
     }
