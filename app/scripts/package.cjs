@@ -2,6 +2,9 @@
 const path = require('node:path');
 const {build} = require('electron-builder');
 const {version} = require('../../package.json');
+const {setUuid} = require('./uuid.cjs');
+
+const APP_ID = 'studio.owmo.render-manager';
 
 const isUnpacked = process.argv.includes('--dir');
 
@@ -9,7 +12,7 @@ build({
     projectDir: path.join(__dirname, '..'),
     dir: isUnpacked,
     config: {
-        appId: 'studio.owmo.render-manager',
+        appId: APP_ID,
         productName: 'Render Manager',
         // The app has the same version as the rest of Orchestrator.
         extraMetadata: {version},
@@ -20,7 +23,18 @@ build({
         icon: 'build/icon.png',
         npmRebuild: false,
         publish: null,
-        mac: {category: 'public.app-category.graphics-design', target: 'dmg', identity: '-', hardenedRuntime: false, notarize: false},
+        // Runs before the app is signed.
+        afterPack: ({electronPlatformName, appOutDir}) => {
+            if (electronPlatformName === 'darwin') setUuid(path.join(appOutDir, 'Render Manager.app/Contents/MacOS/Render Manager'), APP_ID);
+        },
+        mac: {
+            category: 'public.app-category.graphics-design',
+            target: 'dmg',
+            identity: '-',
+            hardenedRuntime: false,
+            notarize: false,
+            extendInfo: {NSLocalNetworkUsageDescription: 'Render Manager shows and changes the jobs on your Orchestrator server.'},
+        },
         linux: {target: 'dir', category: 'Graphics', executableName: 'render-manager'},
     },
 }).then(
