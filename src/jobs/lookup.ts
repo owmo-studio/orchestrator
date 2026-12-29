@@ -41,6 +41,8 @@ export function readPayload<T>(payloads: Array<{data?: Uint8Array | null}> | nul
 export async function findJobsFromOtherVersions(client: Client): Promise<Array<OpenJob>> {
     const jobs = new Map<string, OpenJob>();
     for await (const {workflowId, type, memo} of client.workflow.list({query: `ExecutionStatus = 'Running'`})) {
+        // Deleting the files of a job that ended is the same in every version, and can wait days for a drive.
+        if (type === 'payloadRemoval') continue;
         if (workflowId === QUEUE_WORKFLOW_ID || memo?.worker || memo?.version === VERSION) continue;
         const id = typeof memo?.job === 'string' ? memo.job : workflowId;
         const summary = memo?.summary as JobSummary | undefined;

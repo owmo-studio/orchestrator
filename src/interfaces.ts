@@ -6,7 +6,10 @@ export interface RenderFrame {
     uuid: string;
     tag: Tag;
     seed: string;
+    // With a payload, only what comes after the address of the server.
     url: string;
+    // A zip of the files to host, for a job that brings its own.
+    payloadPath?: string;
     width: number;
     height: number;
     devicePixelRatio: number;

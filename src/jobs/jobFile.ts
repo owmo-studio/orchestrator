@@ -6,9 +6,13 @@ import {composeEngineConfigURL, isPlainObject, isValidURL} from '../common/helpe
 import {MAX_FRAMES, MAX_PADDING, MAX_RENDER_DURATION_MS, MAX_SEED_LENGTH, MAX_SEEDS, MAX_SEQUENCES} from '../constants';
 import {packScripts, readScripts} from './scripts';
 import {isWholeNumber, Settings} from './settings';
-import {JOB_FILE_FORMAT, PRIORITIES, TAGS, type JobDefinition} from './types';
+import {JOB_FILE_FORMAT, PRIORITIES, TAGS, type Artwork, type Commit, type JobDefinition} from './types';
 
 const SEED_PATTERN = /^\w+$/;
+// Stands in for a worker's own server, to check the page.
+const LOCAL_SERVER = 'http://localhost';
+// Such as https://github.com/owner/repo, git@github.com:owner/repo or /Users/me/repo.
+const REPO_PATTERN = /^((https?|ssh|git|file):\/\/|[\w.][\w.-]*@[\w.-]+:|\/)\S/;
 
 // Lists everything that is wrong with a job, so it can be fixed in one go.
 export class InvalidJobError extends Error {
@@ -90,11 +94,10 @@ function readJob(data: unknown, problems: Array<string>, folder: string | undefi
     const rendererSettings = job.group('renderer');
     const renderer = {
         type: rendererSettings.choice('type', ['browser'] as const),
-        url: rendererSettings.text('url'),
+        ...readArtwork(rendererSettings, folder),
         devicePixelRatio: rendererSettings.number('devicePixelRatio', 1),
     };
     rendererSettings.rejectOthers();
-    if (renderer.url) problems.push(...findURLProblems(renderer.url));
 
     if (job.isList('seeds')) problems.push(...findSeedProblems(seeds));
 
@@ -132,6 +135,40 @@ function readJob(data: unknown, problems: Array<string>, folder: string | undefi
     };
 }
 
+function readArtwork(settings: Settings, baseFolder: string | undefined): Artwork {
+    const {problems} = settings;
+    const kinds = (['url', 'commit', 'folder'] as const).filter(kind => settings.has(kind));
+    if (kinds.length > 1) problems.push(`"renderer" can have only one of ${kinds.map(kind => `"${kind}"`).join(' and ')}`);
+    if (kinds.length === 0) problems.push('"renderer" needs a "url", a "commit" or a "folder"');
+    if (kinds.includes('url') || kinds.length === 0) {
+        if (settings.has('page')) problems.push('"renderer.page" goes with a "commit" or a "folder". A "url" has its page already');
+        const url = kinds.length === 0 ? '' : settings.text('url');
+        if (url) problems.push(...findURLProblems(url));
+        return {url};
+    }
+
+    const page = settings.has('page') ? settings.text('page') : '/';
+    if (page) problems.push(...findPageProblems(page));
+    if (kinds[0] === 'folder') {
+        const folder = resolveFrom(baseFolder, settings.text('folder'));
+        if (folder) problems.push(...findFolderProblems(folder));
+        return {folder, page};
+    }
+    const group = settings.group('commit');
+    const commit: Commit = {repo: group.text('repo'), ref: group.text('ref')};
+    // Addresses have a ":" too, so only a path that starts with a dot is one from the job file's folder.
+    if (/^\.{1,2}(\/|$)/.test(commit.repo)) commit.repo = resolveFrom(baseFolder, commit.repo);
+    if (group.has('build')) commit.build = group.text('build');
+    if (group.has('folder')) commit.folder = group.text('folder');
+    group.rejectOthers();
+    if (commit.repo) problems.push(...findRepoProblems(commit.repo));
+    if (commit.ref) problems.push(...findRefProblems(commit.ref));
+    if (commit.folder) problems.push(...findCommitFolderProblems(commit.folder));
+    return {commit, page};
+}
+
+const resolveFrom = (baseFolder: string | undefined, target: string) => (baseFolder && target ? path.resolve(baseFolder, target) : target);
+
 // Checks the folders on the machine that submits the job.
 function findOutputProblems(outputPath: string): Array<string> {
     const problems: Array<string> = [];
@@ -165,6 +202,42 @@ export function findURLProblems(url: string): Array<string> {
     } catch {
         return ['"renderer.url" has a "config" value that is not valid JSON'];
     }
+}
+
+export function findPageProblems(page: string): Array<string> {
+    // The second part refuses a page such as "//example.com", which is on another server.
+    if (!page.startsWith('/') || !URL.canParse(page, LOCAL_SERVER) || new URL(page, LOCAL_SERVER).origin !== LOCAL_SERVER)
+        return ['"renderer.page" must start with one /, such as "/" or "/index.html?samples=8"'];
+    try {
+        composeEngineConfigURL(new URL(page, LOCAL_SERVER).href, {});
+        return [];
+    } catch {
+        return ['"renderer.page" has a "config" value that is not valid JSON'];
+    }
+}
+
+export function findFolderProblems(folder: string): Array<string> {
+    if (!path.isAbsolute(folder)) return ['"renderer.folder" must be a full path that starts with /'];
+    const {stats, error} = look(folder);
+    if (error) return [`"renderer.folder" can't be read: ${error}`];
+    return stats?.isDirectory() ? [] : [`"renderer.folder" doesn't exist, or isn't a folder: ${folder}`];
+}
+
+export function findRepoProblems(repo: string): Array<string> {
+    if (!REPO_PATTERN.test(repo)) return ['"renderer.commit.repo" must be the address of a Git repository, or its full path on this machine'];
+    // The job is saved as text next to its frames.
+    if (/^https?:/.test(repo) && URL.canParse(repo) && (new URL(repo).username || new URL(repo).password))
+        return ['"renderer.commit.repo" can\'t have a user name or password in it, because the job file would show them'];
+    return [];
+}
+
+export function findRefProblems(ref: string): Array<string> {
+    return /^[^\s:~^?*[\\-][^\s:~^?*[\\]*$/.test(ref) ? [] : ['"renderer.commit.ref" must be a tag, a branch or a full commit hash'];
+}
+
+export function findCommitFolderProblems(folder: string): Array<string> {
+    const isInside = !path.isAbsolute(folder) && path.normalize(folder).split(path.sep)[0] !== '..';
+    return isInside ? [] : ['"renderer.commit.folder" must be a folder in the repo, such as "dist"'];
 }
 
 export function findSeedProblems(seeds: Array<unknown>): Array<string> {

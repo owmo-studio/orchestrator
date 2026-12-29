@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
-const {formatDate, formatDuration, formatEstimate, formatNumbers, getProject} = require('../src/window/format');
+const {formatDate, formatDuration, formatEstimate, formatNumbers, getProject, listTags, nameArtwork} = require('../src/window/format');
 const {NOTHING, selectOne, selectRange, toggle} = require('../src/window/selection');
 const {parseAddress, SettingsFile} = require('../src/main/settings');
 
@@ -17,6 +17,17 @@ test('times and numbers read like a person would write them', () => {
     assert.equal(formatDate(new Date(2026, 0, 1, 9, 5).toISOString(), now), 'Today 09:05');
     assert.equal(formatDate(new Date(2025, 11, 31, 9, 5).toISOString(), now), 'Yesterday 09:05');
     assert.equal(formatDate(new Date(2025, 11, 30, 9, 5).toISOString(), now), '30 Dec 09:05');
+});
+
+test('lists the tags a worker executes, in its order', () => {
+    assert.equal(listTags({execute: ['dedicated', 'general'], script: 2}), 'Dedicated, General');
+    assert.equal(listTags({execute: [], script: 4}), '–');
+});
+
+test('names artwork by its address, commit or folder', () => {
+    assert.equal(nameArtwork({url: 'https://art.test/?a=1'}), 'https://art.test/?a=1');
+    assert.equal(nameArtwork({folder: '/art/dist', page: '/?a=1'}), '/art/dist /?a=1');
+    assert.equal(nameArtwork({commit: {repo: 'https://example.com/me/art.git', ref: '0123456789abcdef'}, page: '/'}), 'art, commit 0123456');
 });
 
 test('Shift selects from the last clicked row, and Command adds or removes one', () => {

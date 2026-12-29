@@ -10,6 +10,7 @@ import {flushSpots} from './flush';
 import {checkJob} from './jobFile';
 import {describeWorkflow, ensureQueue, isWorkflowOpen, readPayload} from './lookup';
 import {getDetails, getSpots, getTasks, getTaskWorkflows, previewSkip, retryTasks, setPaused, setPriority, skipTasks, type JobSnapshot} from './messages';
+import {packPayload, removePayloadFile, type PackOptions} from './payload';
 import {JobPlan} from './plan';
 import type {FlushResult, JobDefinition, JobDetails, JobSummary, JobTasks, Priority, Task, TaskFilter, TaskPage, WorkerStatus} from './types';
 import {listWorkers} from './workers';
@@ -42,18 +43,28 @@ export class Orchestrator {
         await this.client.connection.close();
     }
 
-    // Checks a job, adds it to the queue and returns its ID. An InvalidJobError lists everything that needs fixing.
-    async submit(job: JobDefinition, id: string = uuidv4()): Promise<string> {
-        const definition = checkJob(job);
+    // Checks a job, packs the files it brings along, adds it to the queue and returns its ID. An InvalidJobError lists everything
+    // that needs fixing, and a PackingError says why the files couldn't be packed.
+    async submit(job: JobDefinition, id: string = uuidv4(), options: PackOptions = {}): Promise<string> {
+        const checked = checkJob(job);
         await ensureQueue(this.client);
+        const definition = await packPayload(checked, id, options);
         const input: JobInput = {definition, version: VERSION};
-        await this.client.workflow.start('job', {
-            workflowId: id,
-            taskQueue: TASK_QUEUE_CORE,
-            args: [input],
-            memo: {version: VERSION, summary: summarizeNewJob(id, definition)},
-            workflowIdReusePolicy: 'REJECT_DUPLICATE',
-        });
+        try {
+            options.signal?.throwIfAborted();
+            await this.client.workflow.start('job', {
+                workflowId: id,
+                taskQueue: TASK_QUEUE_CORE,
+                args: [input],
+                memo: {version: VERSION, summary: summarizeNewJob(id, definition)},
+                workflowIdReusePolicy: 'REJECT_DUPLICATE',
+            });
+        } catch (err) {
+            // The server can have the job even if its answer got lost.
+            const hasJob = await describeWorkflow(this.client, id).catch(() => true);
+            if (!hasJob) await removePayloadFile(definition, id).catch(() => {});
+            throw err;
+        }
         return id;
     }
 

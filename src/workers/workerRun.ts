@@ -58,6 +58,11 @@ export class WorkerRun {
         return fs.mkdtempSync(path.join(this.path, 'capture-'));
     }
 
+    // For the files of a job that brings its own.
+    makePayloadDirectory(): string {
+        return fs.mkdtempSync(path.join(this.path, 'payload-'));
+    }
+
     // For one run of a script and its temporary files.
     makeScriptDirectory(): string {
         return fs.mkdtempSync(path.join(this.path, 'script-'));

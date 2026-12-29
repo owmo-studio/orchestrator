@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const os = require('node:os');
+const path = require('node:path');
 const {after, before, describe, test} = require('node:test');
 const {Client, Connection} = require('@temporalio/client');
 const {VERSION} = require('../src/common/version');
@@ -9,6 +11,7 @@ const {ensureQueue, findJobsFromOtherVersions} = require('../src/jobs/lookup');
 const {Orchestrator} = require('../src/jobs/orchestrator');
 const {JobPlan} = require('../src/jobs/plan');
 const {createServer} = require('../src/workers/server');
+const {writeArtwork} = require('./helpers/artwork.cjs');
 const {defineJob, frames, OUTPUT_PATH, script} = require('./helpers/jobs.cjs');
 const {gate, openLab, startLabServer, waitFor, workerStopped} = require('./helpers/server.cjs');
 
@@ -733,6 +736,61 @@ serverTest('giving up on a question that no worker answers leaves nothing behind
     await asking.close();
     // The Temporal client asks again after a moment, and an error there would fail this test.
     await new Promise(resolve => setTimeout(resolve, 1000));
+});
+
+serverTest('the files that a job brings along stay until it has ended, and are then deleted', {}, async lab => {
+    const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'owmo-files-test-')));
+    try {
+        writeArtwork(path.join(folder, 'site'));
+        fs.mkdirSync(path.join(folder, 'project'));
+        const received = [];
+        let isBroken = true;
+        lab.run = async (id, params) => {
+            received.push(params);
+            assert.ok(fs.existsSync(params.payloadPath), 'the files are there for every run');
+            if (isBroken) throw new Error('bad artwork');
+        };
+        const outputPath = path.join(folder, 'project/job');
+        const renderer = {type: 'browser', devicePixelRatio: 1, folder: path.join(folder, 'site'), page: '/?colour=blue'};
+        const submit = () => lab.orchestrator.submit(defineJob({outputPath, renderer, sequence: frames(2)}));
+        const listFiles = () => fs.readdirSync(path.join(folder, 'project/.payloads'));
+
+        const [failing, cancelled] = [await submit(), await submit()];
+        for (const id of [failing, cancelled]) await lab.waitFor(id, job => job.failingTasks === 2);
+        assert.deepEqual(listFiles().sort(), [`${failing}.zip`, `${cancelled}.zip`].sort());
+        assert.deepEqual([received[0].url, path.dirname(received[0].payloadPath)], ['/?colour=blue', path.join(folder, 'project/.payloads')]);
+
+        await lab.orchestrator.cancel(cancelled);
+        await waitFor(() => listFiles().length === 1, 'the files of the cancelled job to go');
+        assert.deepEqual(listFiles(), [`${failing}.zip`]);
+        await lab.orchestrator.pause(failing);
+        await lab.orchestrator.resume(failing);
+        assert.deepEqual(listFiles(), [`${failing}.zip`]);
+
+        isBroken = false;
+        await lab.orchestrator.retry(failing);
+        await lab.waitFor(failing, job => job.status === 'done');
+        await waitFor(() => listFiles().length === 0, 'the files of the finished job to go');
+    } finally {
+        fs.rmSync(folder, {recursive: true, force: true});
+    }
+});
+
+serverTest('a job that the server refuses leaves no files behind', {}, async lab => {
+    const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'owmo-files-test-')));
+    try {
+        writeArtwork(path.join(folder, 'site'));
+        const renderer = {type: 'browser', devicePixelRatio: 1, folder: path.join(folder, 'site'), page: '/'};
+        const start = lab.client.workflow.start;
+        lab.client.workflow.start = async (type, ...rest) => {
+            if (type === 'job') throw new Error('refused');
+            return start.call(lab.client.workflow, type, ...rest);
+        };
+        await assert.rejects(lab.orchestrator.submit(defineJob({outputPath: path.join(folder, 'job'), renderer})), /refused/);
+        assert.deepEqual(fs.readdirSync(path.join(folder, '.payloads')), []);
+    } finally {
+        fs.rmSync(folder, {recursive: true, force: true});
+    }
 });
 
 describe('jobs on a temporary Temporal server', {concurrency: Math.min(8, os.availableParallelism())}, () => {

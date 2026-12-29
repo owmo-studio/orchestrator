@@ -46,3 +46,14 @@ test('shows stills without the settings that only sequences have, and shortens a
     assert.match(text, /Frames {7}7 stills, one per seed\n {2}Seeds {8}a, b, c, d, e and 2 more\n {2}Scripts {6}None\n/);
     assert.doesNotMatch(text, /Time limit|own folder/);
 });
+
+test('shows where the files come from when a job brings its own', () => {
+    const show = artwork => describeJob(defineJob({renderer: {type: 'browser', devicePixelRatio: 1, ...artwork}}), 'test', 'localhost:7234');
+    const commit = {repo: 'https://github.com/owner/artwork', ref: 'v1.2.0'};
+    assert.match(
+        show({commit: {...commit, build: 'npm ci', folder: 'dist'}, page: '/?a=1'}),
+        /\n {2}Commit {7}v1\.2\.0\n +from https:\/\/github\.com\/owner\/artwork\n {2}Build {8}npm ci\n {2}Host {9}dist\n {2}Page {9}\/\?a=1\n/,
+    );
+    assert.match(show({commit, page: '/'}), /\n {2}Build {8}None\n {2}Host {9}The whole repo\n/);
+    assert.match(show({folder: '/art/site', page: '/'}), /\n {2}Folder {7}\/art\/site\n {2}Page {9}\/\n/);
+});

@@ -2,7 +2,7 @@ import {useEffect, useState, type ReactNode} from 'react';
 import type {JobSummary, Task} from '../../../src/client';
 import {describeSelection, findPath} from './actions';
 import {api} from './api';
-import {formatDate, plural} from './format';
+import {formatDate, nameArtwork, plural} from './format';
 import {STATE_NAMES, type JobData, type Row, type RowState} from './tree';
 
 interface Props {
@@ -133,7 +133,7 @@ function describeJob(row: Row, job: JobSummary, data: JobData | undefined): Arra
         const {width, height, sequence, renderer, scripts, seeds, frameTimeLimitMinutes} = definition;
         facts.push(['Size', `${width} × ${height}${sequence ? `, ${sequence.fps} fps` : ''}`]);
         facts.push(['Frames', sequence ? `${sequence.frames.replaceAll('-', '–')} for ${plural(seeds.length, 'seed')}` : plural(seeds.length, 'still')]);
-        facts.push(['Artwork', renderer.url]);
+        facts.push(['Artwork', nameArtwork(renderer)]);
         const names = [scripts?.work, scripts?.sequence, scripts?.frame]
             .flatMap(set => [...(set?.pre ?? []), ...(set?.post ?? [])])
             .map(({path}) => path.split('/').at(-1));

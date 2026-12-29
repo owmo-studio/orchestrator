@@ -35,7 +35,9 @@ test('shows a real worker, and what it is doing', async t => {
     const table = page.getByRole('table', {name: 'Workers'});
     await table.getByText('Ready', {exact: true}).waitFor();
     await table.getByText(/^test.*script\.sh/).waitFor();
-    await table.getByText('Scripts only').waitFor();
+    // This worker runs up to four scripts, and executes nothing.
+    await table.getByRole('cell', {name: '–', exact: true}).waitFor();
+    await table.getByRole('cell', {name: '4', exact: true}).waitFor();
     own.finish();
     await table.getByText('Nothing', {exact: true}).waitFor();
     worker.kill('SIGINT');

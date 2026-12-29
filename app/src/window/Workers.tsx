@@ -1,8 +1,8 @@
 import type {JobSummary, WorkerStatus, WorkerTask} from '../../../src/client';
-import {formatDuration} from './format';
+import {formatDuration, listTags} from './format';
 
 const COLUMNS =
-    'grid grid-cols-[minmax(130px,17fr)_minmax(110px,13fr)_minmax(220px,38fr)_minmax(130px,16fr)_minmax(80px,9fr)_minmax(60px,7fr)] items-center gap-4 px-4';
+    'grid grid-cols-[minmax(130px,17fr)_minmax(110px,13fr)_minmax(220px,38fr)_minmax(130px,14fr)_minmax(50px,6fr)_minmax(80px,9fr)_minmax(60px,7fr)] items-center gap-4 px-4';
 
 interface Props {
     workers: Array<WorkerStatus> | undefined;
@@ -14,7 +14,7 @@ export function Workers({workers, jobs, now}: Props) {
     return (
         <div role="table" aria-label="Workers" className="min-w-0 flex-1 overflow-auto text-xs">
             <div role="row" className={`${COLUMNS} h-7 border-b border-white/10 bg-[#1b1e24] text-[11px] font-medium text-zinc-400`}>
-                {['Worker', 'Status', 'Working on', 'Takes', 'Last seen', 'Version'].map(title => (
+                {['Worker', 'Status', 'Working on', 'Executes', 'Scripts', 'Last seen', 'Version'].map(title => (
                     <span key={title} role="columnheader">
                         {title}
                     </span>
@@ -38,7 +38,10 @@ export function Workers({workers, jobs, now}: Props) {
                             <span className="text-zinc-400">{worker.state === 'lost-contact' ? 'It may be asleep, offline or crashed' : 'Nothing'}</span>
                         )}
                     </span>
-                    <span role="cell">{describeTags(worker)}</span>
+                    <span role="cell">{listTags(worker.limits)}</span>
+                    <span role="cell" title="How many scripts it runs at once">
+                        {worker.limits.script || '–'}
+                    </span>
                     <span role="cell">{formatDuration(now.getTime() - Date.parse(worker.lastSeenAt))} ago</span>
                     <span role="cell">{worker.version}</span>
                 </div>
@@ -52,12 +55,6 @@ function describeWork({jobId, label, waitingFor}: WorkerTask, jobs: Array<JobSum
     // The worker's own label can start with the job's name already.
     const work = job && !label.startsWith(job) ? `${job}: ${label}` : label;
     return waitingFor ? `${work}, waiting for ${waitingFor}` : work;
-}
-
-function describeTags({limits: {execute, script}}: WorkerStatus): string {
-    if (execute.length === 0) return 'Scripts only';
-    const [first, ...others] = execute;
-    return `${first.charAt(0).toUpperCase()}${first.slice(1)}${others.map(tag => `, then ${tag}`).join('')}${script === 0 ? ', no scripts' : ''}`;
 }
 
 function WorkerState({state}: {state: WorkerStatus['state']}) {

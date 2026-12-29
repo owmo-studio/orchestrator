@@ -235,3 +235,42 @@ test('files that are not job files, or are from a newer version, are refused cle
     );
     assert.match(problemsOf(() => readJobFile(write(JSON.stringify({...file(), format: 3})))).join(), /format 3 is newer than this Orchestrator understands/);
 });
+
+test('a job can bring its own files, from a commit or a folder', () => {
+    const renderer = settings => ({renderer: {type: 'browser', devicePixelRatio: 1, ...settings}});
+    const check = settings => checkJob(defineJob(renderer(settings))).renderer;
+    const commit = {repo: 'https://github.com/owner/artwork', ref: 'v1.2.0'};
+    assert.deepEqual(check({commit}), {type: 'browser', devicePixelRatio: 1, commit, page: '/'});
+    const full = {...commit, build: 'npm ci && npm run build', folder: 'dist'};
+    const page = `/art/index.html?samples=8&config=${encodeURIComponent('{"a":1}')}#top`;
+    assert.deepEqual(check({commit: full, page}), {type: 'browser', devicePixelRatio: 1, commit: full, page});
+    for (const repo of ['git@github.com:owner/artwork.git', 'ssh://git@github.com/owner/artwork', '/Users/me/artwork'])
+        assert.equal(check({commit: {...commit, repo}}).commit.repo, repo);
+
+    // Paths in a job file start from its own folder.
+    fs.mkdirSync(path.join(root, 'site'));
+    const read = settings => checkJobFile(file(renderer(settings)), root).renderer;
+    assert.equal(read({folder: 'site'}).folder, path.join(root, 'site'));
+    assert.equal(read({commit: {...commit, repo: './artwork'}}).commit.repo, path.join(root, 'artwork'));
+});
+
+test('everything wrong with the files a job brings along is listed', () => {
+    const problems = settings => problemsOf(() => checkJob(defineJob({renderer: {type: 'browser', ...settings}})));
+    const commit = {repo: 'https://github.com/owner/artwork', ref: 'main'};
+    assert.deepEqual(problems({}), ['"renderer" needs a "url", a "commit" or a "folder"']);
+    assert.deepEqual(problems({url: 'https://art.test', commit}), ['"renderer" can have only one of "url" and "commit"']);
+    assert.match(problems({url: 'https://art.test', page: '/'}).join(), /^"renderer\.page" goes with a "commit" or a "folder"/);
+    for (const page of ['index.html', '//art.test/', '/\\art.test/', 'https://art.test/'])
+        assert.match(problems({commit, page}).join(), /"renderer\.page" must start with one \//, page);
+    assert.match(problems({commit, page: '/?config={oops'}).join(), /"renderer\.page" has a "config" value that is not valid JSON/);
+    assert.deepEqual(problems({commit: {repo: 'https://me:secret@github.com/owner/artwork', ref: 'a b', folder: '../other', branch: 'main'}}), [
+        '"renderer.commit.branch" is not a job setting',
+        '"renderer.commit.repo" can\'t have a user name or password in it, because the job file would show them',
+        '"renderer.commit.ref" must be a tag, a branch or a full commit hash',
+        '"renderer.commit.folder" must be a folder in the repo, such as "dist"',
+    ]);
+    for (const text of ['--upload-pack=touch', '-b'])
+        assert.equal(problems({commit: {repo: text, ref: text}}).length, 2, 'nothing can pass as an option for Git');
+    assert.deepEqual(problems({folder: '/nowhere/at/all'}), [`"renderer.folder" doesn't exist, or isn't a folder: /nowhere/at/all`]);
+    assert.deepEqual(problems({folder: 'site'}), ['"renderer.folder" must be a full path that starts with /']);
+});

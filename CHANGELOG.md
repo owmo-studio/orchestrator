@@ -2,9 +2,13 @@
 
 ## Unreleased
 
-Works together with 0.17.0, so machines can update one at a time.
-
 - A Mac app, the [Render Manager](README.md#render-manager), shows the queue, finished jobs and workers. Right-click a job, sequence or frame to retry, skip, pause, resume, cancel or change its priority. It's optional, and has its own install: `npm run app:install`, then `npm run app`.
+
+## 0.18.0 — 2026-12-28
+
+Update every machine together, because older workers can't render a job that brings its own files.
+
+- A job can bring its own files, from a Git commit or a folder, instead of using a URL. Nothing has to keep a server running until it's done. Submitting builds and packs the files, and each worker hosts them for its own frames. `npm run submit` asks which of the three to use. See [Artwork from a commit or a folder](README.md#artwork-from-a-commit-or-a-folder).
 - Commands close at once when `TEMPORAL_ADDRESS` is a name, such as `my-server.local:7233`. Before, they could stay open for more than a minute after they were done.
 - A page that hasn't started to answer after 2 minutes fails its frame, which tries again later. Before, it could hold a worker until the frame's time limit. Time spent rendering doesn't count.
 - The tests no longer leave scripts running.

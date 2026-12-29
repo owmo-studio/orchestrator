@@ -1,3 +1,5 @@
+import type {JobDefinition, WorkerLimits} from '../../../src/client';
+
 export function plural(count: number, word: string): string {
     return `${count.toLocaleString('en')} ${word}${count === 1 ? '' : 's'}`;
 }
@@ -44,4 +46,18 @@ export function getFileName(path: string): string {
 // The project is the folder that holds the job's own folder.
 export function getProject(outputPath: string): string {
     return outputPath.split('/').filter(Boolean).at(-2) ?? '';
+}
+
+// The tags of the jobs a worker executes, most important first, such as "Dedicated, General".
+export function listTags({execute}: WorkerLimits): string {
+    return execute.map(tag => tag.charAt(0).toUpperCase() + tag.slice(1)).join(', ') || '–';
+}
+
+// The address of a page, or the commit or folder that the job brought along.
+export function nameArtwork(artwork: JobDefinition['renderer']): string {
+    if ('url' in artwork) return artwork.url;
+    const page = artwork.page === '/' ? '' : ` ${artwork.page}`;
+    if ('folder' in artwork) return `${artwork.folder}${page}`;
+    const {repo, ref} = artwork.commit;
+    return `${getFileName(repo).replace(/\.git$/, '')}, commit ${ref.slice(0, 7)}${page}`;
 }
