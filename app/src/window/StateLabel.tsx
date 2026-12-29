@@ -7,9 +7,9 @@ export const STATE_COLORS: Record<TaskState, string> = {
     running: 'bg-orange-400',
     done: 'bg-blue-400',
     skipped: 'bg-zinc-400',
-    waiting: 'bg-[#4b4b55]',
-    // Darker than waiting, and still lighter than what is behind it.
-    queued: 'bg-[#2b2c33]',
+    queued: 'bg-[#4b4b55]',
+    // Darker than queued, which is closer to running, and still lighter than what is behind it.
+    waiting: 'bg-[#2b2c33]',
 };
 
 // The shape differs too, so nothing is told apart by color alone.
@@ -24,8 +24,8 @@ const LOOKS: Record<RowState, {text: string; dot: string}> = {
     skipped: {text: 'text-zinc-400', dot: `${ROUND} ${STATE_COLORS.skipped}`},
     // Two bars, like a pause button.
     paused: {text: 'text-zinc-100', dot: 'h-2 w-[7px] border-x-2 border-zinc-100'},
-    waiting: {text: 'text-zinc-300', dot: EMPTY},
-    queued: {text: 'text-[#82828c] group-aria-selected:text-zinc-300', dot: `${ROUND} bg-zinc-600`},
+    queued: {text: 'text-zinc-300', dot: `${ROUND} bg-zinc-300`},
+    waiting: {text: 'text-[#82828c] group-aria-selected:text-zinc-300', dot: `${ROUND} border-[1.5px] border-zinc-600 group-aria-selected:border-zinc-400`},
     cancelling: {text: 'text-zinc-400', dot: EMPTY},
     cancelled: {text: 'text-zinc-400', dot: EMPTY},
 };

@@ -63,7 +63,7 @@ test('shows a job down to its frames, and retries and skips what fails', async t
     await ui.open('Sequence 1');
     await ui.hasState('Frame 5', 'Running');
     await ui.hasState('Frame 3', 'Failing');
-    await ui.hasState('encode.sh', 'Waiting');
+    await ui.hasState('encode.sh', 'Pending');
     // Its machine lost the drive for a while.
     lab.waitingFor = '/Volumes/drive';
     await ui.hasState('Frame 5', 'No drive');

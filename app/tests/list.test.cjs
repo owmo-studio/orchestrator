@@ -90,7 +90,7 @@ test('choices of one filter add up, and different filters narrow each other', ()
 test('a filter lists what the jobs have, and keeps a choice that no job has any more', () => {
     const list = (name, filters = NO_FILTERS) => listChoices(described, filters, name).map(({label, count}) => `${label} ${count}`);
     assert.deepEqual(list('project'), ['coral 1', 'moss 2']);
-    assert.deepEqual(list('status'), ['Failing 1', 'Waiting 1', 'Paused 1']);
+    assert.deepEqual(list('status'), ['Failing 1', 'Pending 1', 'Paused 1']);
     assert.deepEqual(list('tag'), ['Dedicated 1', 'General 2']);
     assert.deepEqual(list('priority', toggleChoice(NO_FILTERS, 'priority', 'normal')), ['Urgent 1', 'High 1', 'Normal 0', 'Low 1']);
     assert.deepEqual(toggleChoice(toggleChoice(NO_FILTERS, 'project', 'moss'), 'project', 'moss'), NO_FILTERS);

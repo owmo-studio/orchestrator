@@ -11,7 +11,8 @@ export const STATE_NAMES: Record<RowState, string> = {
     failing: 'Failing',
     running: 'Running',
     queued: 'Queued',
-    waiting: 'Waiting',
+    // Orchestrator calls it waiting.
+    waiting: 'Pending',
     paused: 'Paused',
     cancelling: 'Cancelling',
     done: 'Done',

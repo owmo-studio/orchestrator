@@ -115,8 +115,8 @@ function describeCounts({kind, state, issues, frames, sequence, tasks}: Row, dat
         ['Done', done],
         ['Failing', failing],
         ['Running', running],
-        ['Queued', active - running],
-        ['Waiting', waiting],
+        [STATE_NAMES.queued, active - running],
+        [STATE_NAMES.waiting, waiting],
         ['Skipped', skipped],
     ];
     return [

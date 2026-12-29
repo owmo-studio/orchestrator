@@ -54,7 +54,7 @@ test('keeps the jobs in view when no worker or server answers', async t => {
     await own.submit({name: 'waiting-job'});
     const {app, page, hasState, openMenu, pick, row} = await openApp({address: server.address, userData: path.join(own.root, 'user')});
     t.after(() => app.close());
-    await hasState('waiting-job', 'Waiting');
+    await hasState('waiting-job', 'Pending');
     await hasState('waiting-job', 'No worker');
     await page.getByText('No workers are running, so jobs wait and can’t be changed').waitFor();
     await openMenu('waiting-job');
