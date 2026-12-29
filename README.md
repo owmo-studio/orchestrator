@@ -171,7 +171,7 @@ Right-click a row to change it. Select several with Shift or Command to change t
 - "Elapsed" under Closed runs from the start of a job's first script or frame until the job ended, with any waiting in between.
 - Click a column heading to sort by it, again to turn it around, and once more for the order the jobs run in.
 
-To keep it in your Applications folder, run `npm run app:package`, open the `.dmg` in `app/release` and drag the app to Applications. It opens from there like any other app, and closing its window quits it. It asks for the production server's address the first time, such as `localhost:7233`. To update it, do the same again. Apple hasn't signed it, so build it on the Mac that uses it.
+To keep it in your Applications folder, run `npm run app:package`, open the `.dmg` in `app/release` and drag the app to Applications. It opens from there like any other app, and closing its window quits it. It asks for the production server's address the first time, such as `localhost:7233`. If macOS asks to let it find devices on your local network, allow it, or it can't reach a server on another machine. You can change that under System Settings > Privacy & Security > Local Network. To update it, do the same again. Apple hasn't signed it, so build it on the Mac that uses it.
 
 ### Where files go
 

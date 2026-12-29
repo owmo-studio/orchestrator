@@ -6,19 +6,24 @@ const os = require('node:os');
 const path = require('node:path');
 const {_electron} = require('playwright-core');
 const {version} = require('../../package.json');
+const {hasUuid} = require('./uuid.cjs');
 
 const RELEASE = path.join(__dirname, '../release');
 const EXECUTABLE = process.platform === 'darwin' ? 'Render Manager.app/Contents/MacOS/Render Manager' : 'render-manager';
 // Nothing answers here.
 const ADDRESS = 'localhost:9';
 
-async function open(userData) {
+function findExecutable() {
     const folder = fs.readdirSync(RELEASE).find(name => fs.existsSync(path.join(RELEASE, name, EXECUTABLE)));
     assert.ok(folder, 'Run "npm run package" first');
+    return path.join(RELEASE, folder, EXECUTABLE);
+}
+
+async function open(userData) {
     // An installed app must not follow the terminal's settings.
     const {TEMPORAL_ADDRESS: _, ...env} = process.env;
     const app = await _electron.launch({
-        executablePath: path.join(RELEASE, folder, EXECUTABLE),
+        executablePath: findExecutable(),
         args: [...(process.platform === 'linux' ? ['--no-sandbox'] : []), `--user-data-dir=${userData}`],
         env: {...env, NODE_ENV: 'test'},
     });
@@ -26,6 +31,8 @@ async function open(userData) {
 }
 
 async function main() {
+    // Without its own ID, macOS keeps the app from the server.
+    if (process.platform === 'darwin') assert.ok(hasUuid(findExecutable(), 'studio.owmo.render-manager'));
     const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'render-manager-package-'));
     try {
         const first = await open(userData);
