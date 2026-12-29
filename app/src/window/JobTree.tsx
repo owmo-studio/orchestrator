@@ -13,7 +13,7 @@ const HEADER_HEIGHT = 28;
 const MARGIN = 10;
 // Only the queue has issues. A finished job has none left.
 const QUEUE_COLUMNS =
-    'grid grid-cols-[minmax(176px,32fr)_minmax(76px,11fr)_minmax(98px,12fr)_minmax(84px,10fr)_minmax(124px,28fr)_minmax(80px,8fr)_minmax(72px,8fr)_36px] items-center';
+    'grid grid-cols-[minmax(176px,32fr)_minmax(76px,11fr)_minmax(98px,12fr)_minmax(124px,28fr)_minmax(80px,8fr)_minmax(72px,8fr)_minmax(84px,10fr)_36px] items-center';
 const FINISHED_COLUMNS =
     'grid grid-cols-[minmax(168px,30fr)_minmax(76px,10fr)_minmax(98px,11fr)_minmax(112px,22fr)_minmax(80px,8fr)_minmax(68px,7fr)_minmax(118px,12fr)_minmax(72px,8fr)_36px] items-center';
 
@@ -46,7 +46,6 @@ export function JobTree({rows, jobs, open, selected, isFinished, sort, empty, on
         ['name', 'Job'],
         ['project', 'Project'],
         ['status', 'Status'],
-        ...(isFinished ? [] : [['issue', 'Issue'] satisfies [Column, string]]),
         ['progress', 'Progress'],
         ['tag', 'Tag'],
         ['priority', 'Priority'],
@@ -55,7 +54,7 @@ export function JobTree({rows, jobs, open, selected, isFinished, sort, empty, on
                   ['finished', 'Ended'],
                   ['elapsed', 'Elapsed'],
               ] satisfies Array<[Column, string]>)
-            : []),
+            : [['issue', 'Issue'] satisfies [Column, string]]),
     ];
     const choices = rows.filter(({kind}) => kind !== 'message');
     const order = choices.map(({key}) => key);
@@ -236,11 +235,6 @@ function TreeRow({row, grid, top, job, isOpen, isSelected, onOpen, onChoose, onM
             <span role="gridcell" className="truncate px-2">
                 {row.state && <StateLabel state={row.state} />}
             </span>
-            {grid === QUEUE_COLUMNS && (
-                <span role="gridcell" className="truncate px-2 text-zinc-100" title={row.issues.join(', ')}>
-                    {row.issues.join(', ')}
-                </span>
-            )}
             <span role="gridcell" className="flex min-w-0 items-center gap-2 px-2">
                 {row.frames && row.strip && <Strip runs={row.strip} frames={row.frames} />}
                 {row.note && (
@@ -255,6 +249,11 @@ function TreeRow({row, grid, top, job, isOpen, isSelected, onOpen, onChoose, onM
             <span role="gridcell" className="truncate px-2 capitalize">
                 {job?.priority}
             </span>
+            {grid === QUEUE_COLUMNS && (
+                <span role="gridcell" className="truncate px-2 text-zinc-100" title={row.issues.join(', ')}>
+                    {row.issues.join(', ')}
+                </span>
+            )}
             {grid === FINISHED_COLUMNS && (
                 <>
                     <span role="gridcell" className="truncate px-2 tabular-nums">
