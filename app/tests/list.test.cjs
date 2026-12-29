@@ -18,8 +18,7 @@ const jobs = [
     makeJob({id: 'j2', name: 'study 2', outputPath: '/drive/coral/b', priority: 'low', status: 'needs-attention', frames: counts({total: 10, done: 1})}),
     makeJob({id: 'j3', name: 'Another', outputPath: '/drive/moss/c', priority: 'urgent', status: 'paused', frames: counts({total: 10})}),
 ];
-const recent = averageTime => ({lists: {}, recent: {averageTime, latestPath: null}});
-const data = {j1: recent(1000), j2: recent(60_000), j3: {lists: {}}};
+const data = {};
 const described = describeJobs({jobs, data, workers: [], now: NOW});
 const ids = list => list.map(({job}) => job.id);
 const sorted = (column, order) => ids(sortJobs(described, column && {column, order}));
@@ -33,19 +32,17 @@ test('every column sorts by what it means, not by its text', () => {
         progress: ['j3', 'j2', 'j1'],
         tag: ['j1', 'j2', 'j3'],
         priority: ['j3', 'j1', 'j2'],
-        time: ['j1', 'j2', 'j3'],
     };
     for (const [column, keys] of Object.entries(expected)) assert.deepEqual(sorted(column, 'ascending'), keys, column);
 });
 
-test('turned around, equal jobs keep the order they run in and unknown times stay last', () => {
+test('turned around, equal jobs keep the order they run in', () => {
     assert.deepEqual(sorted('project', 'descending'), ['j1', 'j3', 'j2']);
-    assert.deepEqual(sorted('time', 'descending'), ['j2', 'j1', 'j3']);
 });
 
 test('finished jobs sort by when they finished', () => {
     const finished = ['10', '12', '11'].map(hour => makeJob({id: hour, status: 'done', finishedAt: `2026-12-30T${hour}:00:00Z`}));
-    const list = sortJobs(describeJobs({jobs: finished, data: {}, workers: [], now: NOW}), {column: 'time', order: 'descending'});
+    const list = sortJobs(describeJobs({jobs: finished, data: {}, workers: [], now: NOW}), {column: 'finished', order: 'descending'});
     assert.deepEqual(ids(list), ['12', '11', '10']);
 });
 

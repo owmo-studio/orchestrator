@@ -31,7 +31,7 @@ export function Details({rows, jobs, data}: Props) {
 function OneRow({row, job, data}: {row: Row; job: JobSummary; data: JobData | undefined}) {
     const isJob = row.kind === 'job';
     const failing = isJob || row.kind === 'sequence' ? listFailing(row, data) : row.tasks.filter(({state, error}) => error && state !== 'done');
-    const image = isJob ? data?.recent?.latestPath : findPath(row, job, data);
+    const image = isJob ? data?.latestImage : findPath(row, job, data);
     return (
         <>
             <Heading title={row.name} text={isJob ? row.project! : [job.name, row.hint].filter(Boolean).join(', ')} />
@@ -128,7 +128,6 @@ function describeCounts({kind, state, frames, sequence, tasks}: Row, data: JobDa
 
 function describeJob(row: Row, job: JobSummary, data: JobData | undefined): Array<Fact> {
     const facts = describeCounts(row, data, null);
-    if (row.time && !job.finishedAt) facts.push(['Time left', row.time.startsWith('<') ? 'Less than 1 m' : `About ${row.time}`]);
     facts.push(['Submitted', formatDate(job.submittedAt)]);
     if (job.finishedAt) facts.push(['Finished', formatDate(job.finishedAt)]);
     facts.push(['Tag', <span className="capitalize">{job.tag}</span>]);

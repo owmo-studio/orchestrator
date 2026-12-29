@@ -30,13 +30,6 @@ export interface SkipPreview {
     also: Array<string>;
 }
 
-export interface RecentFrames {
-    // How long they took on average, in milliseconds. Null when that isn't known yet.
-    averageTime: number | null;
-    // The image that was finished last.
-    latestPath: string | null;
-}
-
 export interface Connection {
     environment: Environment;
     address: string | null;
@@ -56,7 +49,8 @@ export interface Api {
     listWorkers(): Promise<Array<WorkerStatus>>;
     getJob(jobId: string): Promise<JobDetails>;
     listTasks(jobId: string, filter: TaskFilter): Promise<TaskPage>;
-    getRecentFrames(jobId: string, framesDone: number): Promise<RecentFrames>;
+    // The image that was finished last.
+    getLatestImage(jobId: string, framesDone: number): Promise<string | null>;
     previewSkip(tasks: Array<FailingTasks>): Promise<Array<SkipPreview>>;
     change(change: Change): Promise<ChangeResult>;
     // A small picture as a data URL, or null when this Mac can't see the file.
@@ -74,7 +68,7 @@ export const API_METHODS = [
     'listWorkers',
     'getJob',
     'listTasks',
-    'getRecentFrames',
+    'getLatestImage',
     'previewSkip',
     'change',
     'getPreview',

@@ -24,15 +24,6 @@ test('a job that was handed out but that no worker has started is waiting', () =
     assert.equal(build({jobs: [job], workers: [{running: [{jobId: 'another'}]}]})[0].state, 'waiting');
 });
 
-test('the time left depends on the latest frames and on how many workers render', () => {
-    const job = makeJob({frames: counts({total: 100, done: 30, skipped: 10})});
-    const data = {j1: {lists: {}, recent: {averageTime: 60_000, latestPath: null}}};
-    const worker = {running: [{jobId: 'j1'}]};
-    assert.equal(build({jobs: [job]})[0].time, '');
-    assert.equal(build({jobs: [job], data})[0].time, '1 h 0 m');
-    assert.equal(build({jobs: [job], data, workers: [worker, worker]})[0].time, '30 m');
-});
-
 test('up to 100 frames are listed one by one, in their order, whatever their state', () => {
     const job = makeJob({frames: counts({total: 5})});
     const failing = [makeTask({frame: 3, state: 'failing', retryAt: secondsAgo(-90)})];

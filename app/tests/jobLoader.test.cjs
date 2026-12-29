@@ -17,16 +17,16 @@ function setUp() {
             const tasks = sequence === null ? [makeTask({id: 'setup', kind: 'setup', sequence: null}), ...frames] : frames;
             return ask(`list ${sequence}`, {tasks: tasks.slice(offset, offset + limit), total: tasks.length});
         },
-        getRecentFrames: async () => ask('recent', {averageTime: 1000, latestPath: null}),
+        getLatestImage: async () => ask('image', '/1.png'),
     };
     const loader = new JobLoader(
         api,
         data => (lab.data = data),
         () => lab.time,
     );
-    lab.load = async ({needsDetails = true, needsPlaces = needsDetails, running = '', lists = [null, 1]} = {}) => {
+    lab.load = async ({needsDetails = true, needsImage = needsDetails, needsPlaces = needsDetails, running = '', lists = [null, 1]} = {}) => {
         lab.asked = [];
-        await loader.load([{job: lab.job, needsDetails, needsPlaces, running, lists: lists.map(sequence => ({sequence, open: []}))}]);
+        await loader.load([{job: lab.job, needsDetails, needsImage, needsPlaces, running, lists: lists.map(sequence => ({sequence, open: []}))}]);
         return lab.asked;
     };
     return Object.assign(lab, {loader});
@@ -34,7 +34,7 @@ function setUp() {
 
 test('asks nothing twice while nothing changes', async () => {
     const lab = setUp();
-    assert.deepEqual(await lab.load(), ['job', 'list null', 'list 1', 'recent']);
+    assert.deepEqual(await lab.load(), ['job', 'list null', 'list 1', 'image']);
     assert.deepEqual(await lab.load(), []);
     lab.time += 5000;
     assert.deepEqual(await lab.load(), ['job']);
@@ -44,12 +44,11 @@ test('loads a list again when its tasks changed, and not the others', async () =
     const lab = setUp();
     await lab.load();
     lab.job = {...lab.job, frames: counts({total: 5, done: 2})};
-    assert.deepEqual(await lab.load(), ['job', 'list 1', 'recent']);
+    assert.deepEqual(await lab.load(), ['job', 'list 1', 'image']);
 });
 
-test('a closed job only loads its latest frames, and a finished one never loads again', async () => {
+test('a finished job never loads again', async () => {
     const lab = setUp();
-    assert.deepEqual(await lab.load({needsDetails: false, lists: []}), ['recent']);
     lab.job = {...lab.job, finishedAt: '2026-12-31T12:00:00Z'};
     await lab.load();
     lab.time += 60_000;
@@ -81,8 +80,8 @@ test('keeps what it has when no worker answers, and waits longer before it tries
 
 test('a request that comes while it is busy uses the newest one', async () => {
     const lab = setUp();
-    const first = lab.loader.load([{job: lab.job, needsDetails: true, needsPlaces: false, running: '', lists: []}]);
-    await lab.loader.load([{job: lab.job, needsDetails: true, needsPlaces: false, running: '', lists: [{sequence: 1, open: []}]}]);
+    const first = lab.loader.load([{job: lab.job, needsDetails: true, needsImage: false, needsPlaces: false, running: '', lists: []}]);
+    await lab.loader.load([{job: lab.job, needsDetails: true, needsImage: false, needsPlaces: false, running: '', lists: [{sequence: 1, open: []}]}]);
     await first;
     assert.ok(lab.asked.includes('list 1'));
 });
@@ -91,13 +90,13 @@ test('a closed job only asks where its frames are, and not too often', async () 
     const lab = setUp();
     const closed = {needsDetails: false, needsPlaces: true, lists: []};
     // Its own scripts aren't needed, so it leaves those out.
-    assert.deepEqual(await lab.load(closed), ['job', 'list 1', 'recent']);
+    assert.deepEqual(await lab.load(closed), ['job', 'list 1']);
     lab.time += 60_000;
     assert.deepEqual(await lab.load(closed), []);
     assert.deepEqual(await lab.load({...closed, running: 's1-f2'}), ['job']);
     lab.job = {...lab.job, frames: counts({total: 5, done: 2})};
     lab.time += 5000;
-    assert.deepEqual(await lab.load(closed), ['recent']);
+    assert.deepEqual(await lab.load(closed), []);
     lab.time += 10_000;
     assert.deepEqual(await lab.load(closed), ['job', 'list 1']);
 });

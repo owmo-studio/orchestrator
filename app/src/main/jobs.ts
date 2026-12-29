@@ -1,17 +1,15 @@
 import type {Orchestrator, Task} from '../../../src/client';
-import type {Change, ChangeResult, FailingTasks, RecentFrames, SkipPreview} from '../shared/api';
+import type {Change, ChangeResult, FailingTasks, SkipPreview} from '../shared/api';
 
+// Frames mostly end in order, so the newest image is one of the last.
 const RECENT_FRAMES = 20;
 
 export type Jobs = Pick<Orchestrator, 'getJob' | 'listTasks' | 'retry' | 'skip' | 'previewSkip' | 'pause' | 'resume' | 'cancel' | 'setPriority' | 'flush'>;
 
-export async function getRecentFrames(jobs: Jobs, jobId: string, framesDone: number): Promise<RecentFrames> {
+export async function getLatestImage(jobs: Jobs, jobId: string, framesDone: number): Promise<string | null> {
     const {tasks} = await jobs.listTasks(jobId, {states: ['done'], offset: Math.max(0, framesDone - RECENT_FRAMES), limit: RECENT_FRAMES * 2});
-    const frames = tasks.filter(({kind, startedAt, finishedAt}) => kind === 'execute' && startedAt && finishedAt);
-    if (frames.length === 0) return {averageTime: null, latestPath: null};
-    const total = frames.reduce((sum, {startedAt, finishedAt}) => sum + Date.parse(finishedAt!) - Date.parse(startedAt!), 0);
-    const latest = frames.reduce((a, b) => (b.finishedAt! > a.finishedAt! ? b : a));
-    return {averageTime: total / frames.length, latestPath: latest.outputPath};
+    const frames = tasks.filter(({kind, finishedAt}) => kind === 'execute' && finishedAt);
+    return frames.length === 0 ? null : frames.reduce((a, b) => (b.finishedAt! > a.finishedAt! ? b : a)).outputPath;
 }
 
 export async function previewSkip(jobs: Jobs, chosen: Array<FailingTasks>): Promise<Array<SkipPreview>> {

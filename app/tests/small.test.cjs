@@ -3,13 +3,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {test} = require('node:test');
-const {formatDate, formatDuration, formatEstimate, formatNumbers, getProject, listTags, nameArtwork} = require('../src/window/format');
+const {formatDate, formatDuration, formatNumbers, getProject, listTags, nameArtwork} = require('../src/window/format');
 const {NOTHING, selectOne, selectRange, toggle} = require('../src/window/selection');
 const {parseAddress, SettingsFile} = require('../src/main/settings');
 
 test('times and numbers read like a person would write them', () => {
     assert.deepEqual([0, 20_000, 72_000, 3_600_000, 44_880_000].map(formatDuration), ['0 s', '20 s', '1 m 12 s', '1 h 0 m', '12 h 28 m']);
-    assert.deepEqual([5000, 90_000, 600_000].map(formatEstimate), ['< 1 m', '2 m', '10 m']);
     assert.equal(formatNumbers([0, 1, 2, 5, 7, 8]), '0–2, 5, 7–8');
     assert.equal(formatNumbers([1, 3, 5, 7]), '1, 3, 5 …');
     assert.equal(getProject('/drive/project/study'), 'project');

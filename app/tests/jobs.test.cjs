@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {change, getRecentFrames, previewSkip} = require('../src/main/jobs');
+const {change, getLatestImage, previewSkip} = require('../src/main/jobs');
 const {makeTask} = require('./data.cjs');
 
 const page = tasks => ({tasks, total: tasks.length});
@@ -15,12 +15,12 @@ function fakeJobs(overrides) {
     return {calls, ...Object.fromEntries(names.map(name => [name, record(name)])), ...overrides};
 }
 
-test('takes the average time and the newest image from the latest frames', async () => {
+test('takes the newest image from the latest frames', async () => {
     const done = (frame, start, end) =>
         makeTask({frame, state: 'done', startedAt: new Date(start).toISOString(), finishedAt: new Date(end).toISOString(), outputPath: `/${frame}.png`});
     const jobs = fakeJobs({listTasks: async () => page([done(1, 0, 9000), done(2, 1000, 4000)])});
-    assert.deepEqual(await getRecentFrames(jobs, 'j1', 2), {averageTime: 6000, latestPath: '/1.png'});
-    assert.deepEqual(await getRecentFrames(fakeJobs({listTasks: async () => page([])}), 'j1', 0), {averageTime: null, latestPath: null});
+    assert.deepEqual(await getLatestImage(jobs, 'j1', 2), '/1.png');
+    assert.deepEqual(await getLatestImage(fakeJobs({listTasks: async () => page([])}), 'j1', 0), null);
 });
 
 test('pausing and changing priority also take back work that has not started', async () => {

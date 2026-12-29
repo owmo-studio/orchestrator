@@ -18,7 +18,7 @@ interface Props {
     jobs: Array<JobSummary>;
     open: ReadonlySet<string>;
     selected: Selected;
-    timeTitle: string;
+    isFinished: boolean;
     sort: Sort | null;
     empty: string;
     onSort: (column: Column) => void;
@@ -27,7 +27,7 @@ interface Props {
     onMenu: (selected: Selected) => void;
 }
 
-export function JobTree({rows, jobs, open, selected, timeTitle, sort, empty, onSort, onOpen, onSelect, onMenu}: Props) {
+export function JobTree({rows, jobs, open, selected, isFinished, sort, empty, onSort, onOpen, onSelect, onMenu}: Props) {
     const ref = useRef<HTMLDivElement>(null);
     const [view, setView] = useState({top: 0, height: 900});
     useEffect(() => {
@@ -37,14 +37,15 @@ export function JobTree({rows, jobs, open, selected, timeTitle, sort, empty, onS
         return () => observer.disconnect();
     }, []);
     const byId = new Map(jobs.map(job => [job.id, job]));
-    const columns: Array<[Column, string]> = [
+    const columns: Array<[Column | null, string]> = [
         ['name', 'Job'],
         ['project', 'Project'],
         ['status', 'Status'],
         ['progress', 'Progress'],
         ['tag', 'Tag'],
         ['priority', 'Priority'],
-        ['time', timeTitle],
+        // Jobs in the queue have no time of their own, so there is nothing to sort.
+        isFinished ? ['finished', 'Finished'] : [null, 'Took'],
     ];
     const choices = rows.filter(({kind}) => kind !== 'message');
     const order = choices.map(({key}) => key);
@@ -102,6 +103,13 @@ export function JobTree({rows, jobs, open, selected, timeTitle, sort, empty, onS
                 style={{height: HEADER_HEIGHT}}
             >
                 {columns.map(([column, title], i) => {
+                    if (!column) {
+                        return (
+                            <span key={title} role="columnheader" className="truncate px-2">
+                                {title}
+                            </span>
+                        );
+                    }
                     const order = sort?.column === column ? sort.order : undefined;
                     return (
                         <span key={column} role="columnheader" aria-sort={order ?? 'none'} className="h-full min-w-0">

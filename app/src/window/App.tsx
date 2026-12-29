@@ -83,16 +83,16 @@ export function App({connection, onConnection}: {connection: Connection; onConne
         const wanted = (jobs ?? [])
             .map((job): Wanted => {
                 const isOpen = open.has(job.id);
-                const needsDetails = isOpen || isInUse.has(job.id);
+                const needsImage = isInUse.has(job.id);
+                const needsDetails = isOpen || needsImage;
                 const running = runningTasks.filter(id => id.startsWith(`${job.id} `)).join();
                 // A closed row shows where its frames are while it's in the queue. Later it only shows how many there are.
                 const {done, failing, skipped} = job.frames;
                 const isPartial = !isUniform(job.frames) && (running !== '' || done + failing + skipped > 0);
                 const needsPlaces = needsDetails || (isPartial && !job.finishedAt);
-                return {job, needsDetails, needsPlaces, running, lists: isOpen ? findOpenLists(job.id, open) : []};
+                return {job, needsDetails, needsImage, needsPlaces, running, lists: isOpen ? findOpenLists(job.id, open) : []};
             })
-            // A job that only waits has nothing to load for its closed row.
-            .filter(({job, needsPlaces}) => needsPlaces || job.status === 'running' || job.status === 'needs-attention')
+            .filter(({needsPlaces}) => needsPlaces)
             // What you look at comes first.
             .sort((a, b) => Number(b.needsDetails) - Number(a.needsDetails));
         void loader.load(wanted);
@@ -207,7 +207,7 @@ export function App({connection, onConnection}: {connection: Connection; onConne
                             jobs={shownJobs}
                             open={open}
                             selected={selected}
-                            timeTitle={isFinished ? 'Finished' : 'Time left'}
+                            isFinished={isFinished}
                             sort={sort}
                             onSort={column => setSorts({...sorts, [view]: nextSort(sort, column)})}
                             empty={describeEmpty(jobs, isFinished, Boolean(error))}

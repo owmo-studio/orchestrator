@@ -14,10 +14,6 @@ export function formatDuration(ms: number): string {
 }
 
 // For guesses, where seconds would claim too much.
-export function formatEstimate(ms: number): string {
-    return ms < 60_000 ? '< 1 m' : formatDuration(Math.round(ms / 60_000) * 60_000).replace(' 0 s', '');
-}
-
 export function formatDate(time: string, now: Date = new Date()): string {
     const date = new Date(time);
     const clock = date.toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'});

@@ -17,8 +17,9 @@ export interface Wanted {
     job: JobSummary;
     // Which lists of tasks to load, and which of their chunks are open. Null means the tasks outside every sequence.
     lists: Array<{sequence: number | null; open: Array<number>}>;
-    // Without this, only the latest frames are loaded, for the time left.
     needsDetails: boolean;
+    // Loads the newest image, for the side panel.
+    needsImage: boolean;
     // Loads the state of every frame, for the strips of the job and its sequences.
     needsPlaces: boolean;
     // What workers run of it now. A closed job is only loaded again when this or its counts change.
@@ -29,7 +30,7 @@ interface Loaded {
     data: JobData;
     detailsFor?: string;
     detailsAt: number;
-    recentFor?: number;
+    imageFor?: number;
     lists: Record<string, FrameList>;
     listFailedAt: Record<string, number>;
 }
@@ -43,7 +44,7 @@ export class JobLoader {
     #isStale = false;
 
     constructor(
-        readonly api: Pick<Api, 'getJob' | 'listTasks' | 'getRecentFrames'>,
+        readonly api: Pick<Api, 'getJob' | 'listTasks' | 'getLatestImage'>,
         readonly onChange: (data: Record<string, JobData>) => void,
         readonly now: () => number = Date.now,
     ) {}
@@ -74,7 +75,7 @@ export class JobLoader {
         }
     }
 
-    async #loadJob({job, lists, needsDetails, needsPlaces, running}: Wanted): Promise<void> {
+    async #loadJob({job, lists, needsDetails, needsImage, needsPlaces, running}: Wanted): Promise<void> {
         const loaded = this.#loaded.get(job.id) ?? {data: {lists: {}}, detailsAt: -Infinity, lists: {}, listFailedAt: {}};
         this.#loaded.set(job.id, loaded);
         const {data} = loaded;
@@ -102,10 +103,10 @@ export class JobLoader {
             const all = [...lists, ...closed.filter(({sequence}) => !lists.some(list => list.sequence === sequence))];
             for (const {sequence, open} of all) await this.#loadList(loaded, data.details, sequence, open);
         }
-        if (job.frames.done > 0 && loaded.recentFor !== job.frames.done) {
-            loaded.recentFor = job.frames.done;
-            // It's only an estimate and a preview, so the window does without them.
-            data.recent = await this.api.getRecentFrames(job.id, job.frames.done).catch(() => data.recent);
+        if (needsImage && job.frames.done > 0 && loaded.imageFor !== job.frames.done) {
+            loaded.imageFor = job.frames.done;
+            // It's only a preview, so the window does without.
+            data.latestImage = await this.api.getLatestImage(job.id, job.frames.done).catch(() => data.latestImage);
             this.#publish();
         }
     }

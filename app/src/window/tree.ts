@@ -1,7 +1,6 @@
 import type {FrameCounts, JobDetails, JobSummary, SequenceSummary, Task, TaskState, WorkerStatus} from '../../../src/client';
-import type {RecentFrames} from '../shared/api';
 import {CHUNK_SIZE, getFrameStates, type Chunk, type FrameView} from './frameList';
-import {formatDate, formatDuration, formatEstimate, formatNumbers, getProject} from './format';
+import {formatDate, formatDuration, formatNumbers, getProject} from './format';
 import {isUniform, joinRuns, stripOfCounts, stripOfFrames, stripOfStates, type Run} from './strip';
 
 export type RowState = 'failing' | 'rendering' | 'running' | 'waiting' | 'paused' | 'cancelling' | 'done' | 'skipped' | 'cancelled' | 'failed';
@@ -24,7 +23,7 @@ export interface JobData {
     details?: JobDetails;
     error?: string;
     lists: Record<string, {view: FrameView; error?: string}>;
-    recent?: RecentFrames;
+    latestImage?: string | null;
 }
 
 export const listKey = (sequence: number | null) => (sequence === null ? 'job' : `${sequence}`);
@@ -48,8 +47,6 @@ export interface Row {
     hint: string;
     // Only on a job.
     project?: string;
-    // In milliseconds. Null when it isn't known.
-    timeLeft?: number | null;
     state?: RowState;
     frames?: FrameCounts;
     // The state of its frames in their order. Comes with `frames`.
@@ -87,7 +84,6 @@ export function buildRows(jobs: Array<JobRow>, {data, open, now}: Pick<Input, 'd
 }
 
 function describeJob(job: JobSummary, data: JobData | undefined, running: number, now: Date): Row {
-    const timeLeft = job.finishedAt ? null : estimateTimeLeft(job.frames, data?.recent, running);
     return {
         key: job.id,
         level: 0,
@@ -97,12 +93,11 @@ function describeJob(job: JobSummary, data: JobData | undefined, running: number
         name: job.name,
         hint: '',
         project: getProject(job.outputPath),
-        timeLeft,
         state: getJobState(job, running > 0),
         frames: job.frames,
         strip: stripOfJob(job, data),
         note: job.paused && job.status === 'needs-attention' ? 'Paused' : '',
-        time: job.finishedAt ? formatDate(job.finishedAt, now) : showEstimate(timeLeft),
+        time: job.finishedAt ? formatDate(job.finishedAt, now) : '',
         canOpen: true,
         tasks: [],
     };
@@ -126,13 +121,6 @@ function getJobState({status}: JobSummary, isRunning: boolean): RowState {
     if (status === 'running') return isRunning ? 'rendering' : 'waiting';
     return status;
 }
-
-function estimateTimeLeft({total, done, skipped}: FrameCounts, recent: RecentFrames | undefined, running: number): number | null {
-    const left = total - done - skipped;
-    return recent?.averageTime && left > 0 ? (left * recent.averageTime) / Math.max(1, running) : null;
-}
-
-const showEstimate = (ms: number | null) => (ms === null ? '' : formatEstimate(ms));
 
 function listInside(job: JobSummary, data: JobData | undefined, open: ReadonlySet<string>, now: Date): Array<Row> {
     const details = data?.details;
@@ -159,7 +147,7 @@ function updateTask(task: Task, live: Map<string, Task>, {finishedAt}: JobSummar
     return task.state === 'running' && !finishedAt ? {...task, state: 'queued'} : task;
 }
 
-function describeSequence(job: JobSummary, {sequence, seed, status, frames}: SequenceSummary, details: JobDetails, {lists, recent}: JobData): Row {
+function describeSequence(job: JobSummary, {sequence, seed, status, frames}: SequenceSummary, details: JobDetails, {lists}: JobData): Row {
     const {active} = details;
     const running = active.filter(task => task.sequence === sequence && task.state === 'running').length;
     let state: RowState = running > 0 ? 'rendering' : 'waiting';
@@ -178,7 +166,7 @@ function describeSequence(job: JobSummary, {sequence, seed, status, frames}: Seq
         frames,
         strip: stripOfFrames(frames, lists[listKey(sequence)]?.view, findLive(details, sequence)),
         note: '',
-        time: job.finishedAt ? '' : showEstimate(estimateTimeLeft(frames, recent, running)),
+        time: '',
         canOpen: true,
         tasks: [],
     };
