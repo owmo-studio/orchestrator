@@ -64,7 +64,7 @@ test('more than 100 frames are in fixed chunks, each with its own progress', () 
     const rows = build({jobs: [job], data, open: ['j1', 'j1/1']});
     const chunks = rows.slice(2).map(({name, state, frames}) => [name, state, frames.done, frames.total]);
     assert.deepEqual(chunks, [
-        ['Frames 1–100', 'attention', 99, 100],
+        ['Frames 1–100', 'failing', 99, 100],
         ['Frames 101–200', 'rendering', 21, 100],
         ['Frames 201–250', 'waiting', 0, 50],
     ]);

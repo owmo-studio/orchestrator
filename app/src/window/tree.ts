@@ -3,10 +3,9 @@ import type {RecentFrames} from '../shared/api';
 import {CHUNK_SIZE, type Chunk, type FrameView} from './frameList';
 import {formatDate, formatDuration, formatEstimate, formatNumbers, getProject} from './format';
 
-export type RowState = 'attention' | 'failing' | 'rendering' | 'running' | 'waiting' | 'paused' | 'cancelling' | 'done' | 'skipped' | 'cancelled' | 'failed';
+export type RowState = 'failing' | 'rendering' | 'running' | 'waiting' | 'paused' | 'cancelling' | 'done' | 'skipped' | 'cancelled' | 'failed';
 
 export const STATE_NAMES: Record<RowState, string> = {
-    attention: 'Needs attention',
     failing: 'Failing',
     rendering: 'Rendering',
     running: 'Running',
@@ -107,7 +106,7 @@ function describeJob(job: JobSummary, data: JobData | undefined, running: number
 
 // Work that was handed out but that no worker has started is still waiting.
 function getJobState({status}: JobSummary, isRunning: boolean): RowState {
-    if (status === 'needs-attention') return 'attention';
+    if (status === 'needs-attention') return 'failing';
     if (status === 'running') return isRunning ? 'rendering' : 'waiting';
     return status;
 }
@@ -148,7 +147,7 @@ function describeSequence(job: JobSummary, {sequence, seed, status, frames}: Seq
     const running = active.filter(task => task.sequence === sequence && task.state === 'running').length;
     let state: RowState = running > 0 ? 'rendering' : 'waiting';
     if (status === 'done') state = frames.done === 0 && frames.skipped > 0 ? 'skipped' : 'done';
-    if (status === 'needs-attention') state = 'attention';
+    if (status === 'needs-attention') state = 'failing';
     if (job.finishedAt && status !== 'done') state = job.status === 'cancelled' ? 'cancelled' : 'failed';
     return {
         key: `${job.id}/${sequence}`,
@@ -247,7 +246,7 @@ function describeChunk(job: JobSummary, view: FrameView, index: number, live: Ma
     const counts: FrameCounts = {total: numbers.length, waiting: 0, active: 0, failing: 0, skipped: 0, done: 0};
     for (const state of states ?? []) counts[state === 'running' || state === 'queued' ? 'active' : state]++;
     let state: RowState = 'waiting';
-    if (counts.failing > 0) state = 'attention';
+    if (counts.failing > 0) state = 'failing';
     else if (states?.includes('running')) state = 'rendering';
     else if (counts.skipped === counts.total) state = 'skipped';
     else if (counts.done + counts.skipped === counts.total) state = 'done';

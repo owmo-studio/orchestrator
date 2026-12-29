@@ -57,9 +57,9 @@ test('shows a job down to its frames, and retries and skips what fails', async t
         fs.writeFileSync(path.join(outputRootPath, `${seed}.${String(frame.index).padStart(4, '0')}.png`), makePng(640, 480));
     };
     const id = await submit({name: 'Study', sequence: frames(6), scripts: {sequence: {post: [script('encode')]}}});
-    await ui.hasState('Study', 'Needs attention');
+    await ui.hasState('Study', 'Failing');
     await ui.open('Study');
-    await ui.hasState('Sequence 1', 'Needs attention');
+    await ui.hasState('Sequence 1', 'Failing');
     await ui.open('Sequence 1');
     await ui.hasState('Frame 5', 'Rendering');
     await ui.hasState('Frame 3', 'Failing');
@@ -270,7 +270,7 @@ test('splits a long sequence into chunks, and draws only the rows in view', asyn
     await ui.open('Stripes');
     await ui.open('Sequence 1');
     // A long sequence is in chunks, which say how far they are before they are opened.
-    await ui.hasState('Frames 1–100', 'Needs attention');
+    await ui.hasState('Frames 1–100', 'Failing');
     await ui.row('Frames 101–120').waitFor();
     assert.equal(await ui.row('Frame 1').count(), 0);
     await ui.open('Frames 1–100');

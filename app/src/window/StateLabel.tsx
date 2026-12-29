@@ -2,7 +2,6 @@ import {STATE_NAMES, type RowState} from './tree';
 
 // The shape differs too, so a problem doesn't stand out by colour alone.
 const LOOKS: Record<RowState, {text: string; dot: string}> = {
-    attention: {text: 'text-red-300', dot: 'rounded-[1px] bg-red-400 border-red-400'},
     failing: {text: 'text-red-300', dot: 'rounded-[1px] bg-red-400 border-red-400'},
     failed: {text: 'text-red-300', dot: 'rounded-[1px] bg-red-400 border-red-400'},
     rendering: {text: 'text-violet-300', dot: 'rounded-full bg-violet-400 border-violet-400'},

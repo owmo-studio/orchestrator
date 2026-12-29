@@ -262,7 +262,8 @@ const LEVEL_COLORS = ['bg-blue-400', 'bg-teal-400', 'bg-lime-400', 'bg-fuchsia-4
 function Progress({frames: {total, done, failing, skipped}, color}: {frames: FrameCounts; color: string}) {
     const parts = [
         [done, color],
-        [failing, 'bg-red-400'],
+        // One frame of a thousand would be too thin to see.
+        [failing, `bg-red-400 ${failing > 0 ? 'min-w-1.5' : ''}`],
         [skipped, 'bg-zinc-500'],
     ] as const;
     return (
