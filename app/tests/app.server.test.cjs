@@ -61,9 +61,19 @@ test('shows a job down to its frames, and retries and skips what fails', async t
     await ui.open('Study');
     await ui.hasState('Sequence 1', 'Failing');
     await ui.open('Sequence 1');
-    await ui.hasState('Frame 5', 'Rendering');
+    await ui.hasState('Frame 5', 'Running');
     await ui.hasState('Frame 3', 'Failing');
     await ui.hasState('encode.sh', 'Waiting');
+    // Its machine lost the drive for a while.
+    lab.waitingFor = '/Volumes/drive';
+    await ui.hasState('Frame 5', 'No drive');
+    // No real worker runs here either, for the script that is left.
+    await ui.hasState('Sequence 1', 'No worker, No drive');
+    lab.waitingFor = null;
+    await ui
+        .row('Sequence 1')
+        .getByText(/No drive/)
+        .waitFor({state: 'detached'});
 
     // The image that was finished last.
     await ui.row('Study').click();
@@ -109,7 +119,7 @@ test('pauses, resumes, changes priority and cancels, and takes back work that wa
     lab.run = () => hold.opened;
     lab.log.length = 0;
     const id = await submit({name: 'Long', seeds: ['b'], sequence: frames(30)});
-    await ui.hasState('Long', 'Waiting');
+    await ui.hasState('Long', 'Queued');
     await waitFor(async () => lab.log.length === 2, 'the first frames');
     await ui.openMenu('Long');
     await ui.pick('Pause job');

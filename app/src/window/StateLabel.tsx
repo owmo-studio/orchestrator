@@ -7,24 +7,25 @@ export const STATE_COLORS: Record<TaskState, string> = {
     running: 'bg-orange-400',
     done: 'bg-blue-400',
     skipped: 'bg-zinc-400',
-    queued: 'bg-white/10',
-    waiting: 'bg-white/10',
+    waiting: 'bg-[#4b4b55]',
+    // Darker than waiting, and still lighter than what is behind it.
+    queued: 'bg-[#2b2c33]',
 };
 
 // The shape differs too, so nothing is told apart by color alone.
 const ROUND = 'size-[7px] rounded-full';
 const SQUARE = 'size-[7px] rounded-[1px]';
-const EMPTY = `${ROUND} border-[1.5px] border-zinc-500`;
+const EMPTY = `${ROUND} border-[1.5px] border-zinc-400`;
 const LOOKS: Record<RowState, {text: string; dot: string}> = {
     failing: {text: 'text-red-300', dot: `${SQUARE} ${STATE_COLORS.failing}`},
     failed: {text: 'text-red-300', dot: `${SQUARE} ${STATE_COLORS.failing}`},
-    rendering: {text: 'text-orange-300', dot: `${ROUND} ${STATE_COLORS.running}`},
     running: {text: 'text-orange-300', dot: `${ROUND} ${STATE_COLORS.running}`},
     done: {text: 'text-blue-300', dot: `${ROUND} ${STATE_COLORS.done}`},
     skipped: {text: 'text-zinc-400', dot: `${ROUND} ${STATE_COLORS.skipped}`},
     // Two bars, like a pause button.
     paused: {text: 'text-zinc-100', dot: 'h-2 w-[7px] border-x-2 border-zinc-100'},
-    waiting: {text: 'text-zinc-400', dot: EMPTY},
+    waiting: {text: 'text-zinc-300', dot: EMPTY},
+    queued: {text: 'text-[#82828c] group-aria-selected:text-zinc-300', dot: `${ROUND} bg-zinc-600`},
     cancelling: {text: 'text-zinc-400', dot: EMPTY},
     cancelled: {text: 'text-zinc-400', dot: EMPTY},
 };

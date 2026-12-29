@@ -29,6 +29,7 @@ test('every column sorts by what it means, not by its text', () => {
         name: ['j3', 'j2', 'j1'],
         project: ['j2', 'j1', 'j3'],
         status: ['j2', 'j1', 'j3'],
+        issue: ['j1', 'j2', 'j3'],
         progress: ['j3', 'j2', 'j1'],
         tag: ['j1', 'j2', 'j3'],
         priority: ['j3', 'j1', 'j2'],
@@ -48,7 +49,7 @@ test('finished jobs sort by when they finished', () => {
 
 test('what is inside a job stays below it', () => {
     const own = {...data, j1: {details: makeDetails(jobs[0]), lists: {}}};
-    const rows = buildRows(sortJobs(described, {column: 'name', order: 'ascending'}), {data: own, open: new Set(['j1']), now: NOW});
+    const rows = buildRows(sortJobs(described, {column: 'name', order: 'ascending'}), {data: own, workers: [], open: new Set(['j1']), now: NOW});
     assert.deepEqual(
         rows.map(({key}) => key),
         ['j3', 'j2', 'j1', 'j1/job/message', 'j1/1'],

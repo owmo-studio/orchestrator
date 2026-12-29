@@ -29,7 +29,9 @@ test('shows a real worker, and what it is doing', async t => {
     );
     const {app, page, hasState, problems} = await openApp({address: server.address, userData: path.join(own.root, 'user')});
     t.after(() => app.close());
-    await hasState('test', 'Rendering');
+    await hasState('test', 'Running');
+    // It only runs scripts, so nothing will execute the frames.
+    await hasState('test', 'No worker');
     await page.getByText('1 worker running, 1 busy').waitFor();
     await page.getByRole('button', {name: 'Workers'}).click();
     const table = page.getByRole('table', {name: 'Workers'});
@@ -53,6 +55,7 @@ test('keeps the jobs in view when no worker or server answers', async t => {
     const {app, page, hasState, openMenu, pick, row} = await openApp({address: server.address, userData: path.join(own.root, 'user')});
     t.after(() => app.close());
     await hasState('waiting-job', 'Waiting');
+    await hasState('waiting-job', 'No worker');
     await page.getByText('No workers are running, so jobs wait and can’t be changed').waitFor();
     await openMenu('waiting-job');
     await pick('Pause job');

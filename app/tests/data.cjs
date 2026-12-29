@@ -62,4 +62,6 @@ function makeView(definition, sequence, tasks) {
     return list.getView();
 }
 
-module.exports = {counts, makeDetails, makeJob, makeTask, makeView, NOW, secondsAgo};
+const makeWorker = overrides => ({id: 'w1', machine: 'mac', state: 'ready', limits: {execute: ['general'], script: 2}, running: [], ...overrides});
+
+module.exports = {counts, makeDetails, makeJob, makeTask, makeView, makeWorker, NOW, secondsAgo};

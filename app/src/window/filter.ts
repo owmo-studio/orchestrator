@@ -3,8 +3,8 @@ import {STATE_NAMES, type JobRow, type RowState} from './tree';
 // In the order they sort and are listed. What needs you comes first, then what is going on, then what is over.
 export const STATES: Array<string> = [
     'failing',
-    'rendering',
     'running',
+    'queued',
     'waiting',
     'paused',
     'cancelling',

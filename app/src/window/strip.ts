@@ -4,7 +4,7 @@ import {CHUNK_SIZE, getFrameStates, type FrameView} from './frameList';
 // About as many as there are pixels. With more frames than this, each part of a strip stands for several.
 const MAX_PARTS = 100;
 // What a part shows when its frames differ. It only looks done when all of them are.
-const MOST_IMPORTANT_FIRST: Array<TaskState> = ['failing', 'running', 'waiting', 'skipped', 'done'];
+const MOST_IMPORTANT_FIRST: Array<TaskState> = ['failing', 'running', 'queued', 'waiting', 'skipped', 'done'];
 
 // Frames next to each other with the same state, so that a long sequence stays small.
 export interface Run {
@@ -22,12 +22,14 @@ export interface Part {
 export const isUniform = ({total, waiting, done, skipped}: FrameCounts) => [waiting, done, skipped].includes(total);
 
 // Without the place of each frame, this shows how many there are of each kind.
-export function stripOfCounts({total, done, failing, skipped}: FrameCounts): Array<Run> {
+export function stripOfCounts({total, done, failing, skipped, active}: FrameCounts): Array<Run> {
     return joinRuns([
         {state: 'done', count: done},
         {state: 'failing', count: failing},
         {state: 'skipped', count: skipped},
-        {state: 'waiting', count: total - done - failing - skipped},
+        // Whether a worker has started them comes with the places.
+        {state: 'queued', count: active},
+        {state: 'waiting', count: total - done - failing - skipped - active},
     ]);
 }
 
@@ -46,11 +48,9 @@ export function stripOfFrames(counts: FrameCounts, view: FrameView | undefined, 
     );
 }
 
-// Work that was handed out but that no worker has started is still waiting.
 export function joinRuns(runs: Array<Run>): Array<Run> {
     const joined: Array<Run> = [];
-    for (const {state: own, count} of runs) {
-        const state = own === 'queued' ? 'waiting' : own;
+    for (const {state, count} of runs) {
         const last = joined.at(-1);
         if (last?.state === state) last.count += count;
         else if (count > 0) joined.push({state, count});

@@ -8,6 +8,7 @@ import {Dialog, DialogList} from './Dialog';
 import {plural} from './format';
 import {filterJobs, NO_FILTERS, type Filters} from './filter';
 import {FilterMenus} from './FilterMenus';
+import {buildCrew} from './issues';
 import {JobLoader, type Wanted} from './jobLoader';
 import {JobTree} from './JobTree';
 import {NOTHING, type Selected} from './selection';
@@ -64,10 +65,10 @@ export function App({connection, onConnection}: {connection: Connection; onConne
     const setSelected = (next: Selected) => setAllSelected({...allSelected, [view]: next});
     const sort = sorts[view] ?? null;
     const filters = allFilters[view] ?? NO_FILTERS;
-    const jobRows = useMemo(() => describeJobs({jobs: jobs ?? [], data, workers: workers ?? [], now}), [jobs, data, workers, now]);
+    const jobRows = useMemo(() => describeJobs({jobs: jobs ?? [], data, workers, now}), [jobs, data, workers, now]);
     const shown = useMemo(() => sortJobs(filterJobs(jobRows, filters, query), sort), [jobRows, filters, query, sort]);
     const shownJobs = useMemo(() => shown.map(({job}) => job), [shown]);
-    const rows = useMemo(() => buildRows(shown, {data, open, now}), [shown, data, open, now]);
+    const rows = useMemo(() => buildRows(shown, {data, workers, open, now}), [shown, data, workers, open, now]);
     const selectedRows = rows.filter(({key}) => selected.keys.has(key));
 
     // As text, so the same tasks don't count as a change.
@@ -76,6 +77,9 @@ export function App({connection, onConnection}: {connection: Connection; onConne
         .map(({jobId, taskId}) => `${jobId} ${taskId}`)
         .sort()
         .join('\n');
+    const crew = buildCrew(workers);
+    // Without any worker nothing answers, and every job has the same issue.
+    const lacksScripts = crew !== undefined && !crew.isEmpty && !crew.hasScripts;
     const selectedJobs = [...new Set(selectedRows.map(({jobId}) => jobId))].join();
     useEffect(() => {
         const runningTasks = runningKey.split('\n');
@@ -89,14 +93,15 @@ export function App({connection, onConnection}: {connection: Connection; onConne
                 // A closed row shows where its frames are while it's in the queue. Later it only shows how many there are.
                 const {done, failing, skipped} = job.frames;
                 const isPartial = !isUniform(job.frames) && (running !== '' || done + failing + skipped > 0);
-                const needsPlaces = needsDetails || (isPartial && !job.finishedAt);
+                // Whether a job has scripts is only known from its details, and only matters when no worker runs those.
+                const needsPlaces = needsDetails || (!job.finishedAt && (isPartial || lacksScripts));
                 return {job, needsDetails, needsImage, needsPlaces, running, lists: isOpen ? findOpenLists(job.id, open) : []};
             })
             .filter(({needsPlaces}) => needsPlaces)
             // What you look at comes first.
             .sort((a, b) => Number(b.needsDetails) - Number(a.needsDetails));
         void loader.load(wanted);
-    }, [loader, jobs, open, selectedJobs, runningKey]);
+    }, [loader, jobs, open, selectedJobs, runningKey, lacksScripts]);
 
     useEffect(() => window.orchestrator.onChangeServer(() => setIsChoosingServer(true)), []);
 

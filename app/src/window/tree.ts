@@ -1,14 +1,15 @@
-import type {FrameCounts, JobDetails, JobSummary, SequenceSummary, Task, TaskState, WorkerStatus} from '../../../src/client';
+import type {FrameCounts, JobDetails, JobSummary, SequenceSummary, Task, TaskState, WorkerStatus, WorkerTask} from '../../../src/client';
 import {CHUNK_SIZE, getFrameStates, type Chunk, type FrameView} from './frameList';
 import {formatDate, formatDuration, formatNumbers, getProject} from './format';
+import {buildCrew, findFramesLeft, findTasksLeft, listIssues, type Crew, type Issue} from './issues';
 import {isUniform, joinRuns, stripOfCounts, stripOfFrames, stripOfStates, type Run} from './strip';
 
-export type RowState = 'failing' | 'rendering' | 'running' | 'waiting' | 'paused' | 'cancelling' | 'done' | 'skipped' | 'cancelled' | 'failed';
+export type RowState = 'failing' | 'running' | 'queued' | 'waiting' | 'paused' | 'cancelling' | 'done' | 'skipped' | 'cancelled' | 'failed';
 
 export const STATE_NAMES: Record<RowState, string> = {
     failing: 'Failing',
-    rendering: 'Rendering',
     running: 'Running',
+    queued: 'Queued',
     waiting: 'Waiting',
     paused: 'Paused',
     cancelling: 'Cancelling',
@@ -48,6 +49,7 @@ export interface Row {
     // Only on a job.
     project?: string;
     state?: RowState;
+    issues: Array<Issue>;
     frames?: FrameCounts;
     // The state of its frames in their order. Comes with `frames`.
     strip?: Array<Run>;
@@ -67,23 +69,26 @@ export interface JobRow {
 interface Input {
     jobs: Array<JobSummary>;
     data: Record<string, JobData | undefined>;
-    workers: Array<WorkerStatus>;
+    // Undefined until they are known.
+    workers: Array<WorkerStatus> | undefined;
     now: Date;
 }
 
 export function describeJobs({jobs, data, workers, now}: Input): Array<JobRow> {
+    const crew = buildCrew(workers);
     return jobs.map(job => {
-        const running = workers.flatMap(worker => worker.running).filter(({jobId}) => jobId === job.id).length;
-        return {job, row: describeJob(job, data[job.id], running, now)};
+        const running = (workers ?? []).flatMap(worker => worker.running).filter(({jobId}) => jobId === job.id);
+        return {job, row: describeJob(job, data[job.id], running, crew, now)};
     });
 }
 
 // Lists what is inside each open job below it, in the order it runs.
-export function buildRows(jobs: Array<JobRow>, {data, open, now}: Pick<Input, 'data' | 'now'> & {open: ReadonlySet<string>}): Array<Row> {
-    return jobs.flatMap(({job, row}) => (open.has(row.key) ? [row, ...listInside(job, data[job.id], open, now)] : [row]));
+export function buildRows(jobs: Array<JobRow>, {data, workers, open, now}: Omit<Input, 'jobs'> & {open: ReadonlySet<string>}): Array<Row> {
+    const crew = buildCrew(workers);
+    return jobs.flatMap(({job, row}) => (open.has(row.key) ? [row, ...listInside(job, data[job.id], open, crew, now)] : [row]));
 }
 
-function describeJob(job: JobSummary, data: JobData | undefined, running: number, now: Date): Row {
+function describeJob(job: JobSummary, data: JobData | undefined, running: Array<WorkerTask>, crew: Crew | undefined, now: Date): Row {
     return {
         key: job.id,
         level: 0,
@@ -93,7 +98,8 @@ function describeJob(job: JobSummary, data: JobData | undefined, running: number
         name: job.name,
         hint: '',
         project: getProject(job.outputPath),
-        state: getJobState(job, running > 0),
+        state: getJobState(job, running.length > 0),
+        issues: listIssues(job, crew, findFramesLeft(job.frames, data?.details, ['work', 'sequence']), running),
         frames: job.frames,
         strip: stripOfJob(job, data),
         note: job.paused && job.status === 'needs-attention' ? 'Paused' : '',
@@ -115,24 +121,24 @@ export function findLive({active, failing, definition}: JobDetails, sequence: nu
     return groupByFrame([...active, ...failing].filter(task => !definition.sequence || task.sequence === sequence));
 }
 
-// Work that was handed out but that no worker has started is still waiting.
+// Its own status says that work was handed out, not that a worker has started it.
 function getJobState({status}: JobSummary, isRunning: boolean): RowState {
     if (status === 'needs-attention') return 'failing';
-    if (status === 'running') return isRunning ? 'rendering' : 'waiting';
+    if (status === 'running') return isRunning ? 'running' : 'queued';
     return status;
 }
 
-function listInside(job: JobSummary, data: JobData | undefined, open: ReadonlySet<string>, now: Date): Array<Row> {
+function listInside(job: JobSummary, data: JobData | undefined, open: ReadonlySet<string>, crew: Crew | undefined, now: Date): Array<Row> {
     const details = data?.details;
     if (!details) return [describeMessage(job.id, 1, data?.error ?? 'Loading…')];
     const list = (sequence: number | null, level: number): Inside =>
-        listTasks(job, details, data.lists[listKey(sequence)], {jobId: job.id, sequence, level, open, now});
+        listTasks(job, details, data.lists[listKey(sequence)], {jobId: job.id, sequence, level, open, crew, now});
     // What was loaded before stays, with the reason why it isn't newer.
     const problem = data.error ? [describeMessage(job.id, 1, data.error)] : [];
     const {before, frames, after} = list(null, 1);
     if (!details.definition.sequence) return [...problem, ...before, ...frames, ...after];
     const sequences = details.sequences.flatMap(sequence => {
-        const row = describeSequence(job, sequence, details, data);
+        const row = describeSequence(job, sequence, details, data, crew);
         if (!open.has(row.key)) return [row];
         const inside = list(sequence.sequence, 2);
         return [row, ...inside.before, ...inside.frames, ...inside.after];
@@ -144,13 +150,20 @@ function listInside(job: JobSummary, data: JobData | undefined, open: ReadonlySe
 function updateTask(task: Task, live: Map<string, Task>, {finishedAt}: JobSummary): Task {
     const current = live.get(task.id);
     if (current) return {...task, ...current};
-    return task.state === 'running' && !finishedAt ? {...task, state: 'queued'} : task;
+    // It isn't handed out any more, and what it became is still to be loaded.
+    return (task.state === 'running' || task.state === 'queued') && !finishedAt ? {...task, state: 'waiting'} : task;
 }
 
-function describeSequence(job: JobSummary, {sequence, seed, status, frames}: SequenceSummary, details: JobDetails, {lists}: JobData): Row {
-    const {active} = details;
-    const running = active.filter(task => task.sequence === sequence && task.state === 'running').length;
-    let state: RowState = running > 0 ? 'rendering' : 'waiting';
+function describeSequence(
+    job: JobSummary,
+    {sequence, seed, status, frames}: SequenceSummary,
+    details: JobDetails,
+    {lists}: JobData,
+    crew: Crew | undefined,
+): Row {
+    const active = details.active.filter(task => task.sequence === sequence);
+    let state: RowState = 'waiting';
+    if (active.length > 0) state = active.some(task => task.state === 'running') ? 'running' : 'queued';
     if (status === 'done') state = frames.done === 0 && frames.skipped > 0 ? 'skipped' : 'done';
     if (status === 'needs-attention') state = 'failing';
     if (job.finishedAt && status !== 'done') state = job.status === 'cancelled' ? 'cancelled' : 'failed';
@@ -163,6 +176,7 @@ function describeSequence(job: JobSummary, {sequence, seed, status, frames}: Seq
         name: `Sequence ${sequence}`,
         hint: `seed ${seed}`,
         state,
+        issues: status === 'done' ? [] : listIssues(job, crew, findFramesLeft(frames, details, ['sequence']), active),
         frames,
         strip: stripOfFrames(frames, lists[listKey(sequence)]?.view, findLive(details, sequence)),
         note: '',
@@ -173,7 +187,20 @@ function describeSequence(job: JobSummary, {sequence, seed, status, frames}: Seq
 }
 
 function describeMessage(id: string, level: number, text: string, jobId = id): Row {
-    return {key: `${id}/message`, level, kind: 'message', jobId, sequence: null, name: text, hint: '', note: '', time: '', canOpen: false, tasks: []};
+    return {
+        key: `${id}/message`,
+        level,
+        kind: 'message',
+        jobId,
+        sequence: null,
+        name: text,
+        hint: '',
+        issues: [],
+        note: '',
+        time: '',
+        canOpen: false,
+        tasks: [],
+    };
 }
 
 interface Place {
@@ -181,6 +208,7 @@ interface Place {
     sequence: number | null;
     level: number;
     open: ReadonlySet<string>;
+    crew: Crew | undefined;
     now: Date;
 }
 
@@ -203,7 +231,7 @@ function listTasks(job: JobSummary, details: JobDetails, loaded: JobData['lists'
         const current = tasks.map(task => updateTask(task, live, job));
         const state = endState(getState(current), job);
         // Making a folder only matters while it goes wrong.
-        return current[0].kind !== 'setup' || state === 'failing' ? describeOne(current, state, own) : [];
+        return current[0].kind !== 'setup' || state === 'failing' ? describeOne(job, current, state, own) : [];
     };
     const listFrames = (chunk: Chunk | undefined, own: Place, id: string): Array<Row> => {
         if (!chunk?.tasks) return [{...message(error ?? 'Loading…', id), level: own.level}];
@@ -216,7 +244,7 @@ function listTasks(job: JobSummary, details: JobDetails, loaded: JobData['lists'
         if (chunks.length === 1) return listFrames(chunks[0], place, '');
         const liveFrames = groupByFrame(live.values());
         return Array.from(chunks, (chunk, i) => {
-            const row = describeChunk(job, view, i, liveFrames, place);
+            const row = describeChunk(job, details, view, i, liveFrames, place);
             return open.has(row.key) ? [row, ...listFrames(chunk, {...place, level: level + 1}, `/${i}`)] : [row];
         }).flat();
     };
@@ -234,16 +262,25 @@ function groupByFrame(tasks: Iterable<Task>): Map<number, Array<Task>> {
     return frames;
 }
 
-function describeChunk(job: JobSummary, view: FrameView, index: number, live: Map<number, Array<Task>>, {jobId, sequence, level}: Place): Row {
+function describeChunk(
+    job: JobSummary,
+    details: JobDetails,
+    view: FrameView,
+    index: number,
+    live: Map<number, Array<Task>>,
+    {jobId, sequence, level, crew}: Place,
+): Row {
     const numbers = view.layout.frames.slice(index * CHUNK_SIZE, (index + 1) * CHUNK_SIZE);
     const states = getFrameStates(view, index, live);
     const counts: FrameCounts = {total: numbers.length, waiting: 0, active: 0, failing: 0, skipped: 0, done: 0};
     for (const state of states ?? []) counts[state === 'running' || state === 'queued' ? 'active' : state]++;
     let state: RowState = 'waiting';
     if (counts.failing > 0) state = 'failing';
-    else if (states?.includes('running')) state = 'rendering';
+    else if (states?.includes('running')) state = 'running';
+    else if (states?.includes('queued')) state = 'queued';
     else if (counts.skipped === counts.total) state = 'skipped';
     else if (counts.done + counts.skipped === counts.total) state = 'done';
+    const tasks = numbers.flatMap(frame => live.get(frame) ?? []);
     return {
         key: `${jobId}/${listKey(sequence)}/c${index}`,
         level,
@@ -253,12 +290,13 @@ function describeChunk(job: JobSummary, view: FrameView, index: number, live: Ma
         name: `${sequence === null ? 'Still' : 'Frame'}${numbers.length > 1 ? 's' : ''} ${formatNumbers(numbers)}`,
         hint: '',
         state: states && endState(state, job),
+        issues: states ? listIssues(job, crew, findFramesLeft(counts, details), tasks) : [],
         frames: states && counts,
         strip: states && stripOfStates(states),
         note: '',
         time: '',
         canOpen: true,
-        tasks: numbers.flatMap(frame => live.get(frame) ?? []),
+        tasks,
     };
 }
 
@@ -270,7 +308,8 @@ function endState(state: RowState, {finishedAt, status}: JobSummary): RowState {
 function getState(tasks: Array<Task>): RowState {
     const has = (state: Task['state']) => tasks.some(task => task.state === state);
     if (has('failing')) return 'failing';
-    if (has('running')) return tasks.some(({state, kind}) => state === 'running' && kind === 'execute') ? 'rendering' : 'running';
+    if (has('running')) return 'running';
+    if (has('queued')) return 'queued';
     if (tasks.every(({state}) => state === 'done')) return 'done';
     // With only its scripts skipped, a frame still has its image.
     if (has('skipped')) return tasks.some(({kind, state}) => kind === 'execute' && state === 'done') ? 'done' : 'skipped';
@@ -280,7 +319,7 @@ function getState(tasks: Array<Task>): RowState {
 const isStill = ({sequence}: Task) => sequence === null;
 
 // One frame with the scripts that belong to it, or one task of its own.
-function describeOne(tasks: Array<Task>, state: RowState, {jobId, sequence, level, open, now}: Place): Array<Row> {
+function describeOne(job: JobSummary, tasks: Array<Task>, state: RowState, {jobId, sequence, level, open, crew, now}: Place): Array<Row> {
     const [first] = tasks;
     const isFrame = first.frame !== null;
     const current = tasks.find(task => task.state === 'failing' || task.state === 'running') ?? tasks.find(({kind}) => kind === 'execute') ?? first;
@@ -293,6 +332,7 @@ function describeOne(tasks: Array<Task>, state: RowState, {jobId, sequence, leve
         name: isFrame ? `${isStill(first) ? 'Still' : 'Frame'} ${first.frame}` : nameTask(first),
         hint: isFrame ? (isStill(first) ? (first.seed ?? '') : '') : hintTask(first),
         state,
+        issues: listIssues(job, crew, findTasksLeft(tasks, crew), tasks),
         note: describeNow(current, now),
         time: getTimeTaken(tasks),
         ...(tasks.length > 1 && {frames: countSteps(tasks), strip: stripOfStates(tasks.map(task => task.state))}),
@@ -307,6 +347,7 @@ function describeOne(tasks: Array<Task>, state: RowState, {jobId, sequence, leve
         name: nameTask(task),
         hint: hintTask(task),
         state: getState([task]),
+        issues: listIssues(job, crew, findTasksLeft([task], crew), [task]),
         note: describeNow(task, now),
         time: getTimeTaken([task]),
         frames: undefined,

@@ -10,7 +10,10 @@ const ROW_HEIGHT = 30;
 const HEADER_HEIGHT = 28;
 // Rows drawn above and below what is in view.
 const MARGIN = 10;
-const COLUMNS =
+// Only the queue has issues. A finished job has none left.
+const QUEUE_COLUMNS =
+    'grid grid-cols-[minmax(176px,32fr)_minmax(76px,11fr)_minmax(98px,12fr)_minmax(84px,10fr)_minmax(124px,28fr)_minmax(80px,8fr)_minmax(68px,8fr)_minmax(60px,7fr)_36px] items-center';
+const FINISHED_COLUMNS =
     'grid grid-cols-[minmax(176px,32fr)_minmax(84px,12fr)_minmax(126px,16fr)_minmax(140px,28fr)_minmax(84px,8fr)_minmax(74px,8fr)_minmax(84px,11fr)_36px] items-center';
 
 interface Props {
@@ -37,10 +40,12 @@ export function JobTree({rows, jobs, open, selected, isFinished, sort, empty, on
         return () => observer.disconnect();
     }, []);
     const byId = new Map(jobs.map(job => [job.id, job]));
+    const grid = isFinished ? FINISHED_COLUMNS : QUEUE_COLUMNS;
     const columns: Array<[Column | null, string]> = [
         ['name', 'Job'],
         ['project', 'Project'],
         ['status', 'Status'],
+        ...(isFinished ? [] : [['issue', 'Issue'] satisfies [Column, string]]),
         ['progress', 'Progress'],
         ['tag', 'Tag'],
         ['priority', 'Priority'],
@@ -99,7 +104,7 @@ export function JobTree({rows, jobs, open, selected, isFinished, sort, empty, on
         >
             <div
                 role="row"
-                className={`${COLUMNS} sticky top-0 z-10 border-b border-white/10 bg-[#1b1e24] text-[11px] font-medium text-zinc-400`}
+                className={`${grid} sticky top-0 z-10 border-b border-white/10 bg-[#1b1e24] text-[11px] font-medium text-zinc-400`}
                 style={{height: HEADER_HEIGHT}}
             >
                 {columns.map(([column, title], i) => {
@@ -133,6 +138,7 @@ export function JobTree({rows, jobs, open, selected, isFinished, sort, empty, on
                     <TreeRow
                         key={row.key}
                         row={row}
+                        grid={grid}
                         top={(first + i) * ROW_HEIGHT}
                         job={row.kind === 'job' ? byId.get(row.jobId) : undefined}
                         isOpen={open.has(row.key)}
@@ -156,6 +162,7 @@ function showRow(element: HTMLElement, index: number) {
 
 interface RowProps {
     row: Row;
+    grid: string;
     top: number;
     job?: JobSummary;
     isOpen: boolean;
@@ -165,7 +172,7 @@ interface RowProps {
     onMenu: (event: MouseEvent) => void;
 }
 
-function TreeRow({row, top, job, isOpen, isSelected, onOpen, onChoose, onMenu}: RowProps) {
+function TreeRow({row, grid, top, job, isOpen, isSelected, onOpen, onChoose, onMenu}: RowProps) {
     const place = {top, height: ROW_HEIGHT, paddingLeft: 0};
     const indent = {paddingLeft: 12 + row.level * 20};
     if (row.kind === 'message') {
@@ -185,7 +192,7 @@ function TreeRow({row, top, job, isOpen, isSelected, onOpen, onChoose, onMenu}: 
             aria-level={row.level + 1}
             aria-expanded={row.canOpen ? isOpen : undefined}
             aria-selected={isSelected}
-            className={`group absolute inset-x-0 ${COLUMNS} ${isJob ? 'border-t border-white/5' : ''} ${isSelected ? 'bg-[#24487f]' : 'hover:bg-white/5'}`}
+            className={`group absolute inset-x-0 ${grid} ${isJob ? 'border-t border-white/5' : ''} ${isSelected ? 'bg-[#24487f]' : 'hover:bg-white/5'}`}
             style={place}
             onClick={onChoose}
             onContextMenu={onMenu}
@@ -231,6 +238,11 @@ function TreeRow({row, top, job, isOpen, isSelected, onOpen, onChoose, onMenu}: 
             <span role="gridcell" className="truncate px-2">
                 {row.state && <StateLabel state={row.state} />}
             </span>
+            {grid === QUEUE_COLUMNS && (
+                <span role="gridcell" className="truncate px-2 text-zinc-100" title={row.issues.join(', ')}>
+                    {row.issues.join(', ')}
+                </span>
+            )}
             <span role="gridcell" className="flex min-w-0 items-center gap-2 px-2">
                 {row.frames && row.strip && <Strip runs={row.strip} frames={row.frames} />}
                 {row.note && (
@@ -270,13 +282,13 @@ const MIN_SIZES: Partial<Record<TaskState, number>> = {running: 3, failing: 5};
 
 // Shows the state of every frame, first to last.
 function Strip({runs, frames: {done, total}}: {runs: Array<Run>; frames: FrameCounts}) {
-    const parts = drawStrip(runs).filter(({state}) => state !== 'waiting');
+    const parts = drawStrip(runs);
     // What is wider than its share covers its neighbours, and never something that fails.
     const order = (state: TaskState) => MIN_SIZES[state] ?? 0;
     parts.sort((a, b) => order(a.state) - order(b.state));
     return (
         <>
-            <span aria-hidden className="relative h-2 min-w-8 flex-1 overflow-hidden rounded-[2px] bg-white/10">
+            <span aria-hidden className="relative h-2 min-w-8 flex-1 overflow-hidden rounded-[2px]">
                 {parts.map(({state, start, size}) => (
                     <span
                         key={start}

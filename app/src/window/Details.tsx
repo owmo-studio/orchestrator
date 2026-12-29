@@ -5,7 +5,7 @@ import {api} from './api';
 import {formatDate, nameArtwork, plural} from './format';
 import {CHUNK_SIZE, getFrameStates} from './frameList';
 import {STATE_COLORS} from './StateLabel';
-import {findLive, listKey, STATE_NAMES, type JobData, type Row, type RowState} from './tree';
+import {findLive, listKey, STATE_NAMES, type JobData, type Row} from './tree';
 
 interface Props {
     rows: Array<Row>;
@@ -106,25 +106,28 @@ function Facts({facts}: {facts: Array<Fact>}) {
 
 const NO_FRAMES = {total: 0, done: 0, failing: 0, skipped: 0, waiting: 0, active: 0};
 
-function describeCounts({kind, state, frames, sequence, tasks}: Row, data: JobData | undefined, path: string | null): Array<Fact> {
+function describeCounts({kind, state, issues, frames, sequence, tasks}: Row, data: JobData | undefined, path: string | null): Array<Fact> {
     const {done, failing, skipped, waiting, active} = frames ?? NO_FRAMES;
-    // Work that was handed out but that no worker has started counts as waiting.
-    const isRendering = (task: Task) => task.kind === 'execute' && task.state === 'running' && (sequence === null || task.sequence === sequence);
-    const own = kind === 'frames' ? tasks : (data?.details?.active ?? []);
-    const rendering = Math.min(active, own.filter(isRendering).length);
+    const own = kind === 'frames' ? tasks : (data?.details?.active ?? []).filter(task => sequence === null || task.sequence === sequence);
+    const started = new Set(own.filter(task => task.frame !== null && task.state === 'running').map(task => `${task.sequence}/${task.frame}`));
+    const running = Math.min(active, started.size);
     const counts: Array<[string, number]> = [
         ['Done', done],
         ['Failing', failing],
-        ['Rendering', rendering],
-        ['Waiting', waiting + active - rendering],
+        ['Running', running],
+        ['Queued', active - running],
+        ['Waiting', waiting],
         ['Skipped', skipped],
     ];
     return [
         ['Status', state ? STATE_NAMES[state] : 'Unknown'],
+        ...describeIssues(issues),
         ...counts.filter(([, count]) => count > 0).map(([name, count]): Fact => [name, plural(count, 'frame')]),
         ...(path ? [['Output', path] satisfies Fact] : []),
     ];
 }
+
+const describeIssues = (issues: Array<string>): Array<Fact> => (issues.length > 0 ? [['Issue', issues.join(', ')]] : []);
 
 function describeJob(row: Row, job: JobSummary, data: JobData | undefined): Array<Fact> {
     const facts = describeCounts(row, data, null);
@@ -148,8 +151,8 @@ function describeJob(row: Row, job: JobSummary, data: JobData | undefined): Arra
     return facts;
 }
 
-function describeTasks({state, note, time, tasks}: Row): Array<Fact> {
-    const facts: Array<Fact> = [['Status', STATE_NAMES[state!]]];
+function describeTasks({state, issues, note, time, tasks}: Row): Array<Fact> {
+    const facts: Array<Fact> = [['Status', STATE_NAMES[state!]], ...describeIssues(issues)];
     if (note) facts.push(['Now', note]);
     if (tasks.length === 0) return facts;
     const machines = new Set(tasks.map(({machine}) => machine).filter(Boolean));
@@ -170,18 +173,13 @@ function FrameMap({row, data}: {row: Row; data: JobData | undefined}) {
     const live = findLive(data.details, row.sequence);
     const only = row.kind === 'frames' ? Number(row.key.split('/c').at(-1)) : undefined;
     const chunks = only === undefined ? [...view.chunks.keys()].slice(0, MAX_MAP / CHUNK_SIZE) : [only];
-    const names: Partial<Record<Task['state'], RowState>> = {running: 'rendering', queued: 'waiting'};
     const frames = chunks.flatMap(chunk =>
         (getFrameStates(view, chunk, live) ?? []).map((state, i) => ({frame: view.layout.frames[chunk * CHUNK_SIZE + i], state})),
     );
     return (
         <div role="img" aria-label="Every frame, first to last" className="grid grid-cols-[repeat(25,minmax(0,1fr))] gap-0.5">
             {frames.map(({frame, state}) => (
-                <span
-                    key={frame}
-                    title={`Frame ${frame}: ${STATE_NAMES[names[state] ?? (state as RowState)]}`}
-                    className={`aspect-square rounded-[2px] ${STATE_COLORS[state]}`}
-                />
+                <span key={frame} title={`Frame ${frame}: ${STATE_NAMES[state]}`} className={`aspect-square rounded-[2px] ${STATE_COLORS[state]}`} />
             ))}
         </div>
     );

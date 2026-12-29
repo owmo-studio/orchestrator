@@ -9,7 +9,8 @@ test('a strip has one part for each frame while they fit', () => {
         'done 0.0+20.0',
         'failing 20.0+20.0',
         'done 40.0+20.0',
-        'waiting 60.0+40.0',
+        'queued 60.0+20.0',
+        'waiting 80.0+20.0',
     ]);
     assert.deepEqual(draw([]), []);
 });
@@ -35,11 +36,11 @@ test('with more frames than fit, a part shows the most important state in it', (
 });
 
 test('every part agrees with its frames, for any length', () => {
-    const order = ['failing', 'running', 'waiting', 'skipped', 'done'];
+    const order = ['failing', 'running', 'queued', 'waiting', 'skipped', 'done'];
     let seed = 3;
     const random = max => (seed = (seed * 1103515245 + 12345) % 2147483648) % max;
     for (const total of [1, 7, 99, 100, 101, 257, 1150]) {
-        const states = Array.from({length: total}, () => order[random(97) < 80 ? 4 : random(5)]);
+        const states = Array.from({length: total}, () => order[random(97) < 80 ? 5 : random(6)]);
         const length = Math.min(total, 100);
         const expected = Array.from({length}, (_, i) => {
             const own = states.slice(Math.floor((i * total) / length), Math.floor(((i + 1) * total) / length));

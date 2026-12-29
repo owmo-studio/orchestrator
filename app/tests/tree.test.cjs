@@ -2,10 +2,10 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {buildRows, describeJobs, findOpenLists} = require('../src/window/tree');
 const {describeLayout} = require('../src/window/frameList');
-const {counts, makeDetails, makeJob, makeTask, makeView, NOW, secondsAgo} = require('./data.cjs');
+const {counts, makeDetails, makeJob, makeTask, makeView, makeWorker, NOW, secondsAgo} = require('./data.cjs');
 
 const build = ({jobs = [makeJob()], data = {}, workers = [], open = []}) =>
-    buildRows(describeJobs({jobs, data, workers, now: NOW}), {data, open: new Set(open), now: NOW});
+    buildRows(describeJobs({jobs, data, workers, now: NOW}), {data, workers, open: new Set(open), now: NOW});
 const show = rows => rows.map(({level, name, state, note}) => [level, name, state ?? '', note].join('|'));
 const SETTINGS = {fps: 24, padding: 4, perSeedDirectory: false};
 // A job with one sequence, and what was loaded about it. `tasks` has every task of the sequence.
@@ -15,13 +15,13 @@ const load = (job, tasks, {definition, ...details} = {}) => {
     return {details: makeDetails(job, {...details, definition: full}), lists: {job: {view: own}, 1: {view: makeView(full, 1, tasks)}}};
 };
 
-test('a job that was handed out but that no worker has started is waiting', () => {
+test('a job that was handed out but that no worker has started is queued', () => {
     const job = makeJob({frames: counts({total: 2, active: 2})});
     const queued = makeDetails(job, {active: [makeTask({frame: 1, state: 'queued'})]});
-    assert.equal(build({jobs: [job]})[0].state, 'waiting');
-    assert.equal(build({jobs: [job], data: {j1: {details: queued, lists: {}}}})[0].state, 'waiting');
-    assert.equal(build({jobs: [job], workers: [{running: [{jobId: 'j1'}]}]})[0].state, 'rendering');
-    assert.equal(build({jobs: [job], workers: [{running: [{jobId: 'another'}]}]})[0].state, 'waiting');
+    assert.equal(build({jobs: [job]})[0].state, 'queued');
+    assert.equal(build({jobs: [job], data: {j1: {details: queued, lists: {}}}})[0].state, 'queued');
+    assert.equal(build({jobs: [job], workers: [makeWorker({running: [{jobId: 'j1', waitingFor: null}]})]})[0].state, 'running');
+    assert.equal(build({jobs: [job], workers: [makeWorker({running: [{jobId: 'another', waitingFor: null}]})]})[0].state, 'queued');
 });
 
 test('up to 100 frames are listed one by one, in their order, whatever their state', () => {
@@ -34,12 +34,12 @@ test('up to 100 frames are listed one by one, in their order, whatever their sta
     const data = {j1: load(job, tasks, {definition, failing, active: [running]})};
     const rows = build({jobs: [job], data, open: ['j1', 'j1/1']});
     assert.deepEqual(show(rows), [
-        '0|Study|waiting|',
-        '1|Sequence 1|rendering|',
+        '0|Study|queued|',
+        '1|Sequence 1|running|',
         '2|Frame 1|done|',
         '2|Frame 2|done|',
         '2|Frame 3|failing|Tries again in 1 m 30 s',
-        '2|Frame 4|rendering|1 m 12 s so far',
+        '2|Frame 4|running|1 m 12 s so far',
         '2|Frame 5|waiting|',
         '2|encode.sh|waiting|',
     ]);
@@ -56,7 +56,7 @@ test('more than 100 frames are in fixed chunks, each with its own progress', () 
     const chunks = rows.slice(2).map(({name, state, frames}) => [name, state, frames.done, frames.total]);
     assert.deepEqual(chunks, [
         ['Frames 1–100', 'failing', 99, 100],
-        ['Frames 101–200', 'rendering', 21, 100],
+        ['Frames 101–200', 'running', 21, 100],
         ['Frames 201–250', 'waiting', 0, 50],
     ]);
     // A right-click on the chunk reaches the frame that fails.
@@ -66,7 +66,7 @@ test('more than 100 frames are in fixed chunks, each with its own progress', () 
     assert.deepEqual(show(opened).slice(4, 5).concat(show(opened).slice(24, 27)), [
         '3|Frame 101|done|',
         '3|Frame 121|done|',
-        '3|Frame 122|rendering|1 s so far',
+        '3|Frame 122|running|1 s so far',
         '3|Frame 123|waiting|',
     ]);
 });
@@ -101,7 +101,7 @@ test('what runs and fails now wins over a list that was loaded earlier', () => {
     const job = makeJob();
     const active = [makeTask({frame: 2, state: 'running', startedAt: secondsAgo(1)})];
     const data = {j1: load(job, [makeTask({frame: 1, state: 'running'}), makeTask({frame: 2, state: 'queued'})], {active})};
-    assert.deepEqual(show(build({data, open: ['j1', 'j1/1']})).slice(2), ['2|Frame 1|waiting|', '2|Frame 2|rendering|1 s so far']);
+    assert.deepEqual(show(build({data, open: ['j1', 'j1/1']})).slice(2), ['2|Frame 1|waiting|', '2|Frame 2|running|1 s so far']);
 });
 
 test('stills are listed right below their job, and its last scripts below all sequences', () => {
@@ -156,14 +156,16 @@ test('the strips of a job and its sequences show every frame at its own place', 
         {state: 'failing', count: 1},
         {state: 'done', count: 2},
         {state: 'running', count: 1},
-        {state: 'waiting', count: 2},
+        {state: 'queued', count: 1},
+        {state: 'waiting', count: 1},
     ];
     const rows = build({jobs: [job], data, open: ['j1']});
     assert.deepEqual([rows[0].strip, rows[1].strip], [places, places]);
     const totals = [
         {state: 'done', count: 2},
         {state: 'failing', count: 1},
-        {state: 'waiting', count: 3},
+        {state: 'queued', count: 1},
+        {state: 'waiting', count: 2},
     ];
     // Until the places are known, and once a job ended after they were loaded, it shows how many there are.
     assert.deepEqual(build({jobs: [job]})[0].strip, totals);

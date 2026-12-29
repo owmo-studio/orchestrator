@@ -15,7 +15,7 @@ const definition = {seeds: ['a'], sequence: {frames: '1-3', perSeedDirectory: fa
 const setup = makeTask({id: 'setup', kind: 'setup', sequence: null, state: 'done'});
 const lists = {job: {view: makeView(definition, null, [setup])}, 1: {view: makeView(definition, 1, tasks)}};
 const data = {j1: {details: makeDetails(job, {failing, definition}), lists}};
-const rows = buildRows(describeJobs({jobs, data, workers: [], now: NOW}), {data, open: new Set(['j1', 'j1/1']), now: NOW});
+const rows = buildRows(describeJobs({jobs, data, workers: [], now: NOW}), {data, workers: [], open: new Set(['j1', 'j1/1']), now: NOW});
 const select = (...names) =>
     describeSelection(
         names.map(name => rows.find(row => row.name === name)),
