@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A Mac app, the [Render Manager](README.md#render-manager), shows the queue, finished jobs and workers. Right-click a job, sequence or frame to retry, skip, pause, resume, cancel or change its priority. It's optional, and has its own install: `npm run app:install`, then `npm run app`.
+
 ## 0.18.0 — 2026-12-28
 
 Update every machine together, because older workers can't render a job that brings its own files.
