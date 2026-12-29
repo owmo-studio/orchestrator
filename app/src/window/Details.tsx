@@ -4,6 +4,7 @@ import {describeSelection, findPath} from './actions';
 import {api} from './api';
 import {formatDate, nameArtwork, plural} from './format';
 import {CHUNK_SIZE, getFrameStates} from './frameList';
+import {STATE_COLORS} from './StateLabel';
 import {findLive, listKey, STATE_NAMES, type JobData, type Row, type RowState} from './tree';
 
 interface Props {
@@ -162,14 +163,6 @@ function describeTasks({state, note, time, tasks}: Row): Array<Fact> {
     return facts;
 }
 
-const MAP_COLORS: Record<Task['state'], string> = {
-    done: 'bg-blue-400',
-    running: 'bg-violet-400',
-    failing: 'bg-red-400',
-    skipped: 'bg-zinc-500',
-    waiting: 'bg-white/10',
-    queued: 'bg-white/10',
-};
 const MAX_MAP = 2000;
 
 function FrameMap({row, data}: {row: Row; data: JobData | undefined}) {
@@ -188,7 +181,7 @@ function FrameMap({row, data}: {row: Row; data: JobData | undefined}) {
                 <span
                     key={frame}
                     title={`Frame ${frame}: ${STATE_NAMES[names[state] ?? (state as RowState)]}`}
-                    className={`aspect-square rounded-[2px] ${MAP_COLORS[state]}`}
+                    className={`aspect-square rounded-[2px] ${STATE_COLORS[state]}`}
                 />
             ))}
         </div>

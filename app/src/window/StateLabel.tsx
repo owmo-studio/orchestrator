@@ -1,24 +1,39 @@
+import type {TaskState} from '../../../src/client';
 import {STATE_NAMES, type RowState} from './tree';
 
-// The shape differs too, so a problem doesn't stand out by colour alone.
+// A color only ever means a state, and it's the same one everywhere.
+export const STATE_COLORS: Record<TaskState, string> = {
+    failing: 'bg-red-500',
+    running: 'bg-orange-400',
+    done: 'bg-blue-400',
+    skipped: 'bg-zinc-400',
+    queued: 'bg-white/10',
+    waiting: 'bg-white/10',
+};
+
+// The shape differs too, so nothing is told apart by color alone.
+const ROUND = 'size-[7px] rounded-full';
+const SQUARE = 'size-[7px] rounded-[1px]';
+const EMPTY = `${ROUND} border-[1.5px] border-zinc-500`;
 const LOOKS: Record<RowState, {text: string; dot: string}> = {
-    failing: {text: 'text-red-300', dot: 'rounded-[1px] bg-red-400 border-red-400'},
-    failed: {text: 'text-red-300', dot: 'rounded-[1px] bg-red-400 border-red-400'},
-    rendering: {text: 'text-violet-300', dot: 'rounded-full bg-violet-400 border-violet-400'},
-    running: {text: 'text-violet-300', dot: 'rounded-full bg-violet-400 border-violet-400'},
-    paused: {text: 'text-amber-300', dot: 'rounded-full bg-amber-400 border-amber-400'},
-    done: {text: 'text-blue-300', dot: 'rounded-full bg-blue-400 border-blue-400'},
-    waiting: {text: 'text-zinc-400', dot: 'rounded-full border-zinc-500'},
-    cancelling: {text: 'text-zinc-400', dot: 'rounded-full border-zinc-500'},
-    skipped: {text: 'text-zinc-400', dot: 'rounded-full border-zinc-500'},
-    cancelled: {text: 'text-zinc-400', dot: 'rounded-full border-zinc-500'},
+    failing: {text: 'text-red-300', dot: `${SQUARE} ${STATE_COLORS.failing}`},
+    failed: {text: 'text-red-300', dot: `${SQUARE} ${STATE_COLORS.failing}`},
+    rendering: {text: 'text-orange-300', dot: `${ROUND} ${STATE_COLORS.running}`},
+    running: {text: 'text-orange-300', dot: `${ROUND} ${STATE_COLORS.running}`},
+    done: {text: 'text-blue-300', dot: `${ROUND} ${STATE_COLORS.done}`},
+    skipped: {text: 'text-zinc-400', dot: `${ROUND} ${STATE_COLORS.skipped}`},
+    // Two bars, like a pause button.
+    paused: {text: 'text-zinc-100', dot: 'h-2 w-[7px] border-x-2 border-zinc-100'},
+    waiting: {text: 'text-zinc-400', dot: EMPTY},
+    cancelling: {text: 'text-zinc-400', dot: EMPTY},
+    cancelled: {text: 'text-zinc-400', dot: EMPTY},
 };
 
 export function StateLabel({state}: {state: RowState}) {
     const {text, dot} = LOOKS[state];
     return (
         <span className={`inline-flex items-center gap-2 ${text}`}>
-            <span aria-hidden className={`size-[7px] flex-none border-[1.5px] ${dot}`} />
+            <span aria-hidden className={`flex-none ${dot}`} />
             {STATE_NAMES[state]}
         </span>
     );

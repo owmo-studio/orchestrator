@@ -60,7 +60,7 @@ function describeWork({jobId, label, waitingFor}: WorkerTask, jobs: Array<JobSum
 function WorkerState({state}: {state: WorkerStatus['state']}) {
     const [name, text, dot] = {
         ready: ['Ready', 'text-emerald-300', 'rounded-full bg-emerald-400'],
-        stopping: ['Stopping', 'text-amber-300', 'rounded-full bg-amber-400'],
+        stopping: ['Stopping', 'text-zinc-400', 'rounded-full bg-zinc-500'],
         'lost-contact': ['Lost contact', 'text-red-300', 'rounded-[1px] bg-red-400'],
     }[state];
     return (
