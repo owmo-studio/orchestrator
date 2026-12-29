@@ -3,8 +3,8 @@ import type {JobSummary, Task} from '../../../src/client';
 import {describeSelection, findPath} from './actions';
 import {api} from './api';
 import {formatDate, nameArtwork, plural} from './format';
-import {CHUNK_SIZE} from './frameList';
-import {getFrameStates, groupByFrame, listKey, STATE_NAMES, type JobData, type Row, type RowState} from './tree';
+import {CHUNK_SIZE, getFrameStates} from './frameList';
+import {findLive, listKey, STATE_NAMES, type JobData, type Row, type RowState} from './tree';
 
 interface Props {
     rows: Array<Row>;
@@ -175,8 +175,7 @@ const MAX_MAP = 2000;
 function FrameMap({row, data}: {row: Row; data: JobData | undefined}) {
     const view = data?.lists[listKey(row.sequence)]?.view;
     if (!view || !data?.details) return null;
-    const {active, failing} = data.details;
-    const live = groupByFrame([...active, ...failing].filter(task => row.sequence === null || task.sequence === row.sequence));
+    const live = findLive(data.details, row.sequence);
     const only = row.kind === 'frames' ? Number(row.key.split('/c').at(-1)) : undefined;
     const chunks = only === undefined ? [...view.chunks.keys()].slice(0, MAX_MAP / CHUNK_SIZE) : [only];
     const names: Partial<Record<Task['state'], RowState>> = {running: 'rendering', queued: 'waiting'};

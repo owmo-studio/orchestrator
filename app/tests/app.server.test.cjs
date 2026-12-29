@@ -272,6 +272,8 @@ test('splits a long sequence into chunks, and draws only the rows in view', asyn
     // A long sequence is in chunks, which say how far they are before they are opened.
     await ui.hasState('Frames 1–100', 'Failing');
     await ui.row('Frames 101–120').waitFor();
+    // Every second frame fails, and its strip shows each of them.
+    await waitFor(async () => (await ui.row('Frames 1–100').locator('[data-state=failing]').count()) === 50, 'a strip with every frame');
     assert.equal(await ui.row('Frame 1').count(), 0);
     await ui.open('Frames 1–100');
     await ui.row('Frame 1').waitFor();

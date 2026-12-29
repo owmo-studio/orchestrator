@@ -2,9 +2,12 @@ import type {JobDetails, JobSummary} from '../../../src/client';
 import type {Api} from '../shared/api';
 import {messageOf} from './api';
 import {describeLayout, FrameList} from './frameList';
+import {isUniform} from './strip';
 import {listKey, type JobData} from './tree';
 
 const REFRESH_MS = 5000;
+// A closed job only needs the place of its frames, and there may be many of those.
+const REFRESH_CLOSED_MS = 15_000;
 // A question that no worker answers takes ten seconds, and holds up the others.
 const TRY_AGAIN_MS = 15_000;
 // The rest of a long list waits for the next round, so other jobs get their turn.
@@ -16,6 +19,10 @@ export interface Wanted {
     lists: Array<{sequence: number | null; open: Array<number>}>;
     // Without this, only the latest frames are loaded, for the time left.
     needsDetails: boolean;
+    // Loads the state of every frame, for the strips of the job and its sequences.
+    needsPlaces: boolean;
+    // What workers run of it now. A closed job is only loaded again when this or its counts change.
+    running: string;
 }
 
 interface Loaded {
@@ -67,15 +74,18 @@ export class JobLoader {
         }
     }
 
-    async #loadJob({job, lists, needsDetails}: Wanted): Promise<void> {
+    async #loadJob({job, lists, needsDetails, needsPlaces, running}: Wanted): Promise<void> {
         const loaded = this.#loaded.get(job.id) ?? {data: {lists: {}}, detailsAt: -Infinity, lists: {}, listFailedAt: {}};
         this.#loaded.set(job.id, loaded);
         const {data} = loaded;
-        if (needsDetails) {
-            const version = JSON.stringify(job);
-            const isOld = this.now() - loaded.detailsAt >= (data.error ? TRY_AGAIN_MS : REFRESH_MS);
+        if (needsDetails || needsPlaces) {
+            const version = JSON.stringify([job, running]);
+            const age = this.now() - loaded.detailsAt;
+            const isChanged = loaded.detailsFor !== version;
+            const isOld = age >= (data.error ? TRY_AGAIN_MS : REFRESH_MS);
             // A finished job never changes again.
-            if (loaded.detailsFor !== version || (isOld && (!job.finishedAt || data.error))) {
+            const isDue = isChanged || (isOld && (!job.finishedAt || data.error));
+            if (needsDetails ? isDue : isChanged && age >= REFRESH_CLOSED_MS) {
                 try {
                     data.details = await this.api.getJob(job.id);
                     data.error = undefined;
@@ -87,7 +97,11 @@ export class JobLoader {
                 this.#publish();
             }
         }
-        for (const {sequence, open} of data.details && !data.error ? lists : []) await this.#loadList(loaded, data.details!, sequence, open);
+        if (data.details && !data.error) {
+            const closed = needsPlaces ? data.details.sequences.filter(({frames}) => !isUniform(frames)).map(({sequence}) => ({sequence, open: null})) : [];
+            const all = [...lists, ...closed.filter(({sequence}) => !lists.some(list => list.sequence === sequence))];
+            for (const {sequence, open} of all) await this.#loadList(loaded, data.details, sequence, open);
+        }
         if (job.frames.done > 0 && loaded.recentFor !== job.frames.done) {
             loaded.recentFor = job.frames.done;
             // It's only an estimate and a preview, so the window does without them.
@@ -96,7 +110,7 @@ export class JobLoader {
         }
     }
 
-    async #loadList(loaded: Loaded, details: JobDetails, sequence: number | null, open: Array<number>): Promise<void> {
+    async #loadList(loaded: Loaded, details: JobDetails, sequence: number | null, open: Array<number> | null): Promise<void> {
         const key = listKey(sequence);
         const {lists} = loaded.data;
         if (this.now() - (loaded.listFailedAt[key] ?? -Infinity) < TRY_AGAIN_MS) return;

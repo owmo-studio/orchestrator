@@ -154,3 +154,27 @@ test('knows which lists and chunks are open', () => {
         {sequence: 2, open: [3]},
     ]);
 });
+
+test('the strips of a job and its sequences show every frame at its own place', () => {
+    const job = makeJob({frames: counts({total: 6, done: 2, failing: 1, active: 1, waiting: 2})});
+    const failing = [makeTask({frame: 1, state: 'failing'})];
+    const active = [makeTask({frame: 4, state: 'running'}), makeTask({frame: 5, state: 'queued'})];
+    const tasks = ['waiting', 'done', 'done', 'waiting', 'waiting', 'waiting'].map((state, i) => makeTask({frame: i + 1, state}));
+    const data = {j1: load(job, tasks, {failing, active})};
+    const places = [
+        {state: 'failing', count: 1},
+        {state: 'done', count: 2},
+        {state: 'running', count: 1},
+        {state: 'waiting', count: 2},
+    ];
+    const rows = build({jobs: [job], data, open: ['j1']});
+    assert.deepEqual([rows[0].strip, rows[1].strip], [places, places]);
+    const totals = [
+        {state: 'done', count: 2},
+        {state: 'failing', count: 1},
+        {state: 'waiting', count: 3},
+    ];
+    // Until the places are known, and once a job ended after they were loaded, it shows how many there are.
+    assert.deepEqual(build({jobs: [job]})[0].strip, totals);
+    assert.deepEqual(build({jobs: [{...job, finishedAt: secondsAgo(1)}], data})[0].strip, totals);
+});

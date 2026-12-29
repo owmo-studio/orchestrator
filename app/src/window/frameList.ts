@@ -38,6 +38,8 @@ export interface FrameView {
     chunks: ReadonlyArray<Chunk | undefined>;
     // The state of every frame in a chunk that wasn't loaded. Undefined when that isn't known.
     rest: TaskState | undefined;
+    // Whether the place of the finished frames is known. A few may still be missing right after something changed.
+    isKnown: boolean;
 }
 
 export interface Request {
@@ -82,6 +84,7 @@ export class FrameList {
     readonly #outdated = new Set<number>();
     // Chunks that were read since the counts last changed.
     readonly #scanned = new Set<number>();
+    #hasEnds = false;
     #needsHead: boolean;
     #needsTail: boolean;
 
@@ -93,7 +96,9 @@ export class FrameList {
     }
 
     // `live` has every task that was handed out or that fails. They are known without reading the list.
-    update(counts: FrameCounts | undefined, live: Array<Task>, open: Iterable<number>): void {
+    // `open` is null when the list itself is closed, and only the state of its frames is needed.
+    update(counts: FrameCounts | undefined, live: Array<Task>, open: Iterable<number> | null): void {
+        this.#hasEnds = open !== null;
         const current = new Map(live.map(task => [task.id, task]));
         for (const [id, task] of this.#live) {
             if (current.has(id)) continue;
@@ -109,14 +114,14 @@ export class FrameList {
         if (counts?.skipped !== this.#counts?.skipped) this.#readEnds();
         this.#counts = counts;
         // A single chunk isn't shown as one, so its frames are always in view.
-        this.#open = new Set(this.#chunks.length === 1 ? [0] : open);
+        this.#open = new Set(open && this.#chunks.length === 1 ? [0] : open);
         for (const [i, chunk] of this.#chunks.entries()) if (chunk && isFinal(chunk) && !this.#open.has(i)) chunk.tasks = undefined;
     }
 
     next(): Request | undefined {
         const {head, body, tail, tasksPerFrame} = this.layout;
-        if (this.#needsHead) return {offset: 0, limit: head};
-        if (this.#needsTail) return {offset: head + body, limit: tail};
+        if (this.#hasEnds && this.#needsHead) return {offset: 0, limit: head};
+        if (this.#hasEnds && this.#needsTail) return {offset: head + body, limit: tail};
         const wanted = [...new Set([...this.#outdated, ...[...this.#open].filter(i => i < this.#chunks.length && !this.#chunks[i]?.tasks)])];
         const missing = this.#countMissing();
         const unread = wanted.length > 0 || missing === 0 ? [] : this.#listUnread();
@@ -151,7 +156,10 @@ export class FrameList {
     }
 
     getView(): FrameView {
-        return {layout: this.layout, head: this.#head, tail: this.#tail, chunks: [...this.#chunks], rest: this.#getRest()};
+        const rest = this.#getRest();
+        const isTooLong = this.layout.frames.length > MAX_SCANNED_FRAMES;
+        const isKnown = rest !== undefined || (!isTooLong && this.#chunks.some(Boolean));
+        return {layout: this.layout, head: this.#head, tail: this.#tail, chunks: [...this.#chunks], rest, isKnown};
     }
 
     #readEnds(): void {
@@ -199,6 +207,18 @@ export class FrameList {
         }
         return unread;
     }
+}
+
+// The state of every frame in a chunk. What runs and fails now wins over what was loaded earlier.
+export function getFrameStates({chunks, rest, layout}: FrameView, index: number, live: Map<number, Array<Task>>): Array<TaskState> | undefined {
+    const states = chunks[index]?.states;
+    if (!states && !rest) return undefined;
+    return layout.frames.slice(index * CHUNK_SIZE, (index + 1) * CHUNK_SIZE).map((frame, i) => {
+        const own = live.get(frame);
+        if (own) return ['failing', 'running'].find((state): state is TaskState => own.some(task => task.state === state)) ?? 'queued';
+        const state = states ? states[i] : rest!;
+        return state === 'done' || state === 'skipped' ? state : 'waiting';
+    });
 }
 
 const toChunk = (index: number) => Math.floor(index / CHUNK_SIZE);

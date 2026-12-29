@@ -1,7 +1,8 @@
 import type {FrameCounts, JobDetails, JobSummary, SequenceSummary, Task, TaskState, WorkerStatus} from '../../../src/client';
 import type {RecentFrames} from '../shared/api';
-import {CHUNK_SIZE, type Chunk, type FrameView} from './frameList';
+import {CHUNK_SIZE, getFrameStates, type Chunk, type FrameView} from './frameList';
 import {formatDate, formatDuration, formatEstimate, formatNumbers, getProject} from './format';
+import {isUniform, joinRuns, stripOfCounts, stripOfFrames, stripOfStates, type Run} from './strip';
 
 export type RowState = 'failing' | 'rendering' | 'running' | 'waiting' | 'paused' | 'cancelling' | 'done' | 'skipped' | 'cancelled' | 'failed';
 
@@ -51,6 +52,8 @@ export interface Row {
     timeLeft?: number | null;
     state?: RowState;
     frames?: FrameCounts;
+    // The state of its frames in their order. Comes with `frames`.
+    strip?: Array<Run>;
     note: string;
     time: string;
     canOpen: boolean;
@@ -97,11 +100,24 @@ function describeJob(job: JobSummary, data: JobData | undefined, running: number
         timeLeft,
         state: getJobState(job, running > 0),
         frames: job.frames,
+        strip: stripOfJob(job, data),
         note: job.paused && job.status === 'needs-attention' ? 'Paused' : '',
         time: job.finishedAt ? formatDate(job.finishedAt, now) : showEstimate(timeLeft),
         canOpen: true,
         tasks: [],
     };
+}
+
+function stripOfJob({frames, finishedAt}: JobSummary, data: JobData | undefined): Array<Run> {
+    const details = data?.details;
+    // What was loaded while the job still ran is no good once it's over.
+    if (!details || isUniform(frames) || details.finishedAt !== finishedAt) return stripOfCounts(frames);
+    return joinRuns(details.sequences.flatMap(item => stripOfFrames(item.frames, data.lists[listKey(item.sequence)]?.view, findLive(details, item.sequence))));
+}
+
+// What runs and fails in one list, by frame.
+export function findLive({active, failing, definition}: JobDetails, sequence: number | null): Map<number, Array<Task>> {
+    return groupByFrame([...active, ...failing].filter(task => !definition.sequence || task.sequence === sequence));
 }
 
 // Work that was handed out but that no worker has started is still waiting.
@@ -128,7 +144,7 @@ function listInside(job: JobSummary, data: JobData | undefined, open: ReadonlySe
     const {before, frames, after} = list(null, 1);
     if (!details.definition.sequence) return [...problem, ...before, ...frames, ...after];
     const sequences = details.sequences.flatMap(sequence => {
-        const row = describeSequence(job, sequence, details, data.recent);
+        const row = describeSequence(job, sequence, details, data);
         if (!open.has(row.key)) return [row];
         const inside = list(sequence.sequence, 2);
         return [row, ...inside.before, ...inside.frames, ...inside.after];
@@ -143,7 +159,8 @@ function updateTask(task: Task, live: Map<string, Task>, {finishedAt}: JobSummar
     return task.state === 'running' && !finishedAt ? {...task, state: 'queued'} : task;
 }
 
-function describeSequence(job: JobSummary, {sequence, seed, status, frames}: SequenceSummary, {active}: JobDetails, recent?: RecentFrames): Row {
+function describeSequence(job: JobSummary, {sequence, seed, status, frames}: SequenceSummary, details: JobDetails, {lists, recent}: JobData): Row {
+    const {active} = details;
     const running = active.filter(task => task.sequence === sequence && task.state === 'running').length;
     let state: RowState = running > 0 ? 'rendering' : 'waiting';
     if (status === 'done') state = frames.done === 0 && frames.skipped > 0 ? 'skipped' : 'done';
@@ -159,6 +176,7 @@ function describeSequence(job: JobSummary, {sequence, seed, status, frames}: Seq
         hint: `seed ${seed}`,
         state,
         frames,
+        strip: stripOfFrames(frames, lists[listKey(sequence)]?.view, findLive(details, sequence)),
         note: '',
         time: job.finishedAt ? '' : showEstimate(estimateTimeLeft(frames, recent, running)),
         canOpen: true,
@@ -222,22 +240,10 @@ function listTasks(job: JobSummary, details: JobDetails, loaded: JobData['lists'
     };
 }
 
-export function groupByFrame(tasks: Iterable<Task>): Map<number, Array<Task>> {
+function groupByFrame(tasks: Iterable<Task>): Map<number, Array<Task>> {
     const frames = new Map<number, Array<Task>>();
     for (const task of tasks) if (task.frame !== null) frames.set(task.frame, [...(frames.get(task.frame) ?? []), task]);
     return frames;
-}
-
-// The state of every frame in a chunk. What runs and fails now wins over what was loaded earlier.
-export function getFrameStates({chunks, rest, layout}: FrameView, index: number, live: Map<number, Array<Task>>): Array<TaskState> | undefined {
-    const states = chunks[index]?.states;
-    if (!states && !rest) return undefined;
-    return layout.frames.slice(index * CHUNK_SIZE, (index + 1) * CHUNK_SIZE).map((frame, i) => {
-        const own = live.get(frame);
-        if (own) return ['failing', 'running'].find((state): state is TaskState => own.some(task => task.state === state)) ?? 'queued';
-        const state = states ? states[i] : rest!;
-        return state === 'done' || state === 'skipped' ? state : 'waiting';
-    });
 }
 
 function describeChunk(job: JobSummary, view: FrameView, index: number, live: Map<number, Array<Task>>, {jobId, sequence, level}: Place): Row {
@@ -260,6 +266,7 @@ function describeChunk(job: JobSummary, view: FrameView, index: number, live: Ma
         hint: '',
         state: states && endState(state, job),
         frames: states && counts,
+        strip: states && stripOfStates(states),
         note: '',
         time: '',
         canOpen: true,
@@ -300,7 +307,7 @@ function describeOne(tasks: Array<Task>, state: RowState, {jobId, sequence, leve
         state,
         note: describeNow(current, now),
         time: getTimeTaken(tasks),
-        ...(tasks.length > 1 && {frames: countSteps(tasks)}),
+        ...(tasks.length > 1 && {frames: countSteps(tasks), strip: stripOfStates(tasks.map(task => task.state))}),
         canOpen: tasks.length > 1,
         tasks,
     };
@@ -315,6 +322,7 @@ function describeOne(tasks: Array<Task>, state: RowState, {jobId, sequence, leve
         note: describeNow(task, now),
         time: getTimeTaken([task]),
         frames: undefined,
+        strip: undefined,
         canOpen: false,
         tasks: [task],
     }));

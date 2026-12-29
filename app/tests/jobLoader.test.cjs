@@ -24,9 +24,9 @@ function setUp() {
         data => (lab.data = data),
         () => lab.time,
     );
-    lab.load = async ({needsDetails = true, lists = [null, 1]} = {}) => {
+    lab.load = async ({needsDetails = true, needsPlaces = needsDetails, running = '', lists = [null, 1]} = {}) => {
         lab.asked = [];
-        await loader.load([{job: lab.job, needsDetails, lists: lists.map(sequence => ({sequence, open: []}))}]);
+        await loader.load([{job: lab.job, needsDetails, needsPlaces, running, lists: lists.map(sequence => ({sequence, open: []}))}]);
         return lab.asked;
     };
     return Object.assign(lab, {loader});
@@ -81,8 +81,23 @@ test('keeps what it has when no worker answers, and waits longer before it tries
 
 test('a request that comes while it is busy uses the newest one', async () => {
     const lab = setUp();
-    const first = lab.loader.load([{job: lab.job, needsDetails: true, lists: []}]);
-    await lab.loader.load([{job: lab.job, needsDetails: true, lists: [{sequence: 1, open: []}]}]);
+    const first = lab.loader.load([{job: lab.job, needsDetails: true, needsPlaces: false, running: '', lists: []}]);
+    await lab.loader.load([{job: lab.job, needsDetails: true, needsPlaces: false, running: '', lists: [{sequence: 1, open: []}]}]);
     await first;
     assert.ok(lab.asked.includes('list 1'));
+});
+
+test('a closed job only asks where its frames are, and not too often', async () => {
+    const lab = setUp();
+    const closed = {needsDetails: false, needsPlaces: true, lists: []};
+    // Its own scripts aren't needed, so it leaves those out.
+    assert.deepEqual(await lab.load(closed), ['job', 'list 1', 'recent']);
+    lab.time += 60_000;
+    assert.deepEqual(await lab.load(closed), []);
+    assert.deepEqual(await lab.load({...closed, running: 's1-f2'}), ['job']);
+    lab.job = {...lab.job, frames: counts({total: 5, done: 2})};
+    lab.time += 5000;
+    assert.deepEqual(await lab.load(closed), ['recent']);
+    lab.time += 10_000;
+    assert.deepEqual(await lab.load(closed), ['job', 'list 1']);
 });

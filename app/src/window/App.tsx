@@ -13,6 +13,7 @@ import {JobTree} from './JobTree';
 import {NOTHING, type Selected} from './selection';
 import {nextSort, sortJobs, type Sort} from './sort';
 import {ServerDialog} from './ServerDialog';
+import {isUniform} from './strip';
 import {buildRows, describeJobs, findOpenLists, type JobData} from './tree';
 import {usePoller} from './usePoller';
 import {Workers} from './Workers';
@@ -69,18 +70,33 @@ export function App({connection, onConnection}: {connection: Connection; onConne
     const rows = useMemo(() => buildRows(shown, {data, open, now}), [shown, data, open, now]);
     const selectedRows = rows.filter(({key}) => selected.keys.has(key));
 
+    // As text, so the same tasks don't count as a change.
+    const runningKey = (workers ?? [])
+        .flatMap(worker => worker.running)
+        .map(({jobId, taskId}) => `${jobId} ${taskId}`)
+        .sort()
+        .join('\n');
     const selectedJobs = [...new Set(selectedRows.map(({jobId}) => jobId))].join();
     useEffect(() => {
+        const runningTasks = runningKey.split('\n');
         const isInUse = new Set(selectedJobs.split(','));
         const wanted = (jobs ?? [])
             .map((job): Wanted => {
                 const isOpen = open.has(job.id);
-                return {job, needsDetails: isOpen || isInUse.has(job.id), lists: isOpen ? findOpenLists(job.id, open) : []};
+                const needsDetails = isOpen || isInUse.has(job.id);
+                const running = runningTasks.filter(id => id.startsWith(`${job.id} `)).join();
+                // A closed row shows where its frames are while it's in the queue. Later it only shows how many there are.
+                const {done, failing, skipped} = job.frames;
+                const isPartial = !isUniform(job.frames) && (running !== '' || done + failing + skipped > 0);
+                const needsPlaces = needsDetails || (isPartial && !job.finishedAt);
+                return {job, needsDetails, needsPlaces, running, lists: isOpen ? findOpenLists(job.id, open) : []};
             })
             // A job that only waits has nothing to load for its closed row.
-            .filter(({job, needsDetails}) => needsDetails || job.status === 'running' || job.status === 'needs-attention');
+            .filter(({job, needsPlaces}) => needsPlaces || job.status === 'running' || job.status === 'needs-attention')
+            // What you look at comes first.
+            .sort((a, b) => Number(b.needsDetails) - Number(a.needsDetails));
         void loader.load(wanted);
-    }, [loader, jobs, open, selectedJobs]);
+    }, [loader, jobs, open, selectedJobs, runningKey]);
 
     useEffect(() => window.orchestrator.onChangeServer(() => setIsChoosingServer(true)), []);
 

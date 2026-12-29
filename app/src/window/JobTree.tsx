@@ -1,8 +1,9 @@
 import {useEffect, useRef, useState, type KeyboardEvent, type MouseEvent} from 'react';
-import type {FrameCounts, JobSummary} from '../../../src/client';
+import type {FrameCounts, JobSummary, TaskState} from '../../../src/client';
 import {selectOne, selectRange, toggle, type Selected} from './selection';
 import type {Column, Sort} from './sort';
 import {StateLabel} from './StateLabel';
+import {drawStrip, type Run} from './strip';
 import type {Row} from './tree';
 
 const ROW_HEIGHT = 30;
@@ -10,7 +11,7 @@ const HEADER_HEIGHT = 28;
 // Rows drawn above and below what is in view.
 const MARGIN = 10;
 const COLUMNS =
-    'grid grid-cols-[minmax(176px,36fr)_minmax(84px,12fr)_minmax(126px,16fr)_minmax(120px,20fr)_minmax(84px,8fr)_minmax(74px,8fr)_minmax(84px,11fr)_36px] items-center';
+    'grid grid-cols-[minmax(176px,32fr)_minmax(84px,12fr)_minmax(126px,16fr)_minmax(140px,28fr)_minmax(84px,8fr)_minmax(74px,8fr)_minmax(84px,11fr)_36px] items-center';
 
 interface Props {
     rows: Array<Row>;
@@ -223,7 +224,7 @@ function TreeRow({row, top, job, isOpen, isSelected, onOpen, onChoose, onMenu}: 
                 {row.state && <StateLabel state={row.state} />}
             </span>
             <span role="gridcell" className="flex min-w-0 items-center gap-2 px-2">
-                {row.frames && <Progress frames={row.frames} color={LEVEL_COLORS[row.level]} />}
+                {row.frames && row.strip && <Strip runs={row.strip} frames={row.frames} color={LEVEL_COLORS[row.level]} />}
                 {row.note && (
                     <span className="truncate text-[11px] text-zinc-400" title={row.note}>
                         {row.note}
@@ -256,21 +257,28 @@ function TreeRow({row, top, job, isOpen, isSelected, onOpen, onChoose, onMenu}: 
     );
 }
 
-// Each level has its own, so a chunk isn't mistaken for its sequence. Red and grey mean the same on all of them.
-const LEVEL_COLORS = ['bg-blue-400', 'bg-teal-400', 'bg-lime-400', 'bg-fuchsia-400'];
+// Each level has its own for what is done, so a chunk isn't mistaken for its sequence. The others mean the same on all of them.
+const LEVEL_COLORS = ['bg-blue-400', 'bg-teal-400', 'bg-lime-400', 'bg-yellow-300'];
+const STATE_COLORS: Partial<Record<TaskState, string>> = {running: 'bg-violet-400', failing: 'bg-red-400', skipped: 'bg-zinc-500'};
+// One failing frame of thousands has to stand out.
+const MIN_SIZES: Partial<Record<TaskState, number>> = {running: 3, failing: 5};
 
-function Progress({frames: {total, done, failing, skipped}, color}: {frames: FrameCounts; color: string}) {
-    const parts = [
-        [done, color],
-        // One frame of a thousand would be too thin to see.
-        [failing, `bg-red-400 ${failing > 0 ? 'min-w-1.5' : ''}`],
-        [skipped, 'bg-zinc-500'],
-    ] as const;
+// Shows the state of every frame, first to last.
+function Strip({runs, frames: {done, total}, color}: {runs: Array<Run>; frames: FrameCounts; color: string}) {
+    const parts = drawStrip(runs).filter(({state}) => state !== 'waiting');
+    // What is wider than its share covers its neighbours, and never something that fails.
+    const order = (state: TaskState) => MIN_SIZES[state] ?? 0;
+    parts.sort((a, b) => order(a.state) - order(b.state));
     return (
         <>
-            <span aria-hidden className="flex h-1.5 min-w-8 flex-1 overflow-hidden rounded-full bg-white/10">
-                {parts.map(([count, own]) => (
-                    <span key={own} className={own} style={{width: `${(count / Math.max(1, total)) * 100}%`}} />
+            <span aria-hidden className="relative h-2 min-w-8 flex-1 overflow-hidden rounded-[2px] bg-white/10">
+                {parts.map(({state, start, size}) => (
+                    <span
+                        key={start}
+                        data-state={state}
+                        className={`absolute inset-y-0 ${state === 'done' ? color : STATE_COLORS[state]}`}
+                        style={{left: `min(${start * 100}%, 100% - ${order(state)}px)`, width: `${size * 100}%`, minWidth: order(state)}}
+                    />
                 ))}
             </span>
             <span className="min-w-14 text-right text-[11px] tabular-nums">
