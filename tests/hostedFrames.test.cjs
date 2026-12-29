@@ -6,7 +6,7 @@ const path = require('node:path');
 const {test} = require('node:test');
 const {MockActivityEnvironment} = require('@temporalio/testing');
 const JSZip = require('jszip');
-const {snapshotCanvasArchiveDownloads} = require('../src/activities/snapshotCanvasArchiveDownloads');
+const {renderCanvas} = require('../src/activities/renderCanvas');
 const {removeUnusedPayloads} = require('../src/capture/payloads');
 const {getPayloadPath} = require('../src/common/payloads');
 const {packPayload} = require('../src/jobs/payload');
@@ -31,7 +31,7 @@ async function lab(t, page) {
     const payloadPath = getPayloadPath(outputPath, ORIGIN.jobId);
     const render = seed =>
         new MockActivityEnvironment().run(
-            snapshotCanvasArchiveDownloads,
+            renderCanvas,
             {
                 uuid: ORIGIN.jobId,
                 tag: 'general',

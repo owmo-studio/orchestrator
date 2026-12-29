@@ -11,7 +11,7 @@ const JSZip = require('jszip');
 const {MAX_RENDER_DURATION_MS} = require('../src/constants');
 const {Chrome} = require('../src/capture/chrome');
 const {WorkerRun} = require('../src/workers/workerRun');
-const {snapshotCanvasArchiveDownloads} = require('../src/activities/snapshotCanvasArchiveDownloads');
+const {renderCanvas} = require('../src/activities/renderCanvas');
 
 const {describeRunningTasks} = require('../src/workers/runningTasks');
 const {ORIGIN} = require('./helpers/jobs.cjs');
@@ -123,7 +123,7 @@ function fixture(t, onNavigate = () => {}) {
         return 'closed';
     });
     const start = overrides =>
-        snapshotCanvasArchiveDownloads(
+        renderCanvas(
             {
                 url: main.window.origin,
                 seed: 'seed',

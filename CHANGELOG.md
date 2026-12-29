@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.0 — Unreleased
+
+Finish or cancel every job before you update, because workers can't continue one that uses the old name.
+
+- The task that renders a frame is now called `renderCanvas` instead of `snapshotCanvasArchiveDownloads`. A worker shows it as `render` instead of `capture`. Job files and settings stay the same.
+
 ## 0.18.0 — 2026-12-28
 
 Update every machine together, because older workers can't render a job that brings its own files.

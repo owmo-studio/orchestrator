@@ -19,7 +19,7 @@ function fixture(t) {
     const env = new MockActivityEnvironment();
     env.on('heartbeat', () => state.heartbeats++);
     const start = work => {
-        const result = env.run(() => runTask({...ORIGIN, label: 'capture seed'}, work));
+        const result = env.run(() => runTask({...ORIGIN, label: 'render seed'}, work));
         const settle = () => (state.settled = true);
         result.then(settle, settle);
         return result;
@@ -56,7 +56,7 @@ for (const [name, work, check] of [
         assert.equal(state.settled, false);
         assert.equal(state.checks, 11);
         assert.equal(state.heartbeats, 11);
-        assert.deepEqual(describeRunningTasks(), ['capture seed (waiting for the server)']);
+        assert.deepEqual(describeRunningTasks(), ['render seed (waiting for the server)']);
         state.reachable = true;
         t.mock.timers.tick(5000);
         await checked;
@@ -83,7 +83,7 @@ test('a finished file waits for the server, and is dropped if its job ended in t
     };
     const kept = start(work);
     await flush();
-    assert.deepEqual(describeRunningTasks(), ['capture seed (waiting for the server)']);
+    assert.deepEqual(describeRunningTasks(), ['render seed (waiting for the server)']);
     state.reachable = true;
     t.mock.timers.tick(5000);
     await kept;

@@ -92,9 +92,9 @@ Each task checks the drive that its own job writes to. A worker needs no drive i
 One line for each thing that happens to a job, such as:
 
 ```
-10:52:01  blue study: capture 0a1b frame 57 started
-10:53:01  blue study: capture 0a1b frame 57 after 1m 0s: Sample 500/2000 (25%)
-10:53:33  blue study: capture 0a1b frame 57 done in 1m 32s
+10:52:01  blue study: render 0a1b frame 57 started
+10:53:01  blue study: render 0a1b frame 57 after 1m 0s: Sample 500/2000 (25%)
+10:53:33  blue study: render 0a1b frame 57 done in 1m 32s
 10:53:40   FAILED  blue study: script encode.sh for 0a1b, after 2s
           Script exited with code 1
           Tries again in 1m 0s, or at once with "npm run retry".

@@ -15,7 +15,7 @@ const {keepAwake} = require('./src/workers/keepAwake');
 const ms = Number(process.argv[1]);
 keepAwake();
 handleStopSignals({stopTakingWork: () => console.log('no new work')});
-new MockActivityEnvironment().run(() => runTask({jobName: 'test', run: 1, label: 'capture seed frame 7'}, signal => new Promise((resolve, reject) => {
+new MockActivityEnvironment().run(() => runTask({jobName: 'test', run: 1, label: 'render seed frame 7'}, signal => new Promise((resolve, reject) => {
     signal.addEventListener('abort', () => reject(signal.reason));
     setTimeout(resolve, ms);
 }))).then(() => console.log('task finished'), err => console.log('task handed back: ' + err.type)).then(() => process.exit(0));
@@ -41,7 +41,7 @@ test('one Ctrl+C, which npm passes on twice, lets the current work finish', asyn
     await delay(100);
     child.kill('SIGINT');
     await exited;
-    assert.match(state.output, /no new work\nFinishing before stopping: capture seed frame 7\.\nPress Ctrl\+C again/);
+    assert.match(state.output, /no new work\nFinishing before stopping: render seed frame 7\.\nPress Ctrl\+C again/);
     assert.match(state.output, /task finished/);
     assert.equal(state.output.match(/no new work/g).length, 1);
 });

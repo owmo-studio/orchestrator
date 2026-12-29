@@ -61,7 +61,7 @@ async function openSharedWorker(t, namespace, delayMs) {
     }
     const workers = [];
     for (const taskQueue of QUEUES) {
-        const snapshotCanvasArchiveDownloads = params =>
+        const renderCanvas = params =>
             slot
                 .run(taskQueue, () => render(params))
                 .catch(err => {
@@ -69,7 +69,7 @@ async function openSharedWorker(t, namespace, delayMs) {
                     throw err;
                 });
         const tuner = createTuner(slot.getGate(taskQueue));
-        workers.push(await Worker.create({connection, namespace, taskQueue, activities: {snapshotCanvasArchiveDownloads}, tuner}));
+        workers.push(await Worker.create({connection, namespace, taskQueue, activities: {renderCanvas}, tuner}));
     }
     const done = Promise.all(workers.map(worker => worker.run()));
     slot.start();

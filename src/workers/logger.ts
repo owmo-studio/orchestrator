@@ -3,9 +3,7 @@ import * as activities from '../activities';
 import {withTime} from '../common/logging';
 
 // These show their own failures, in fewer lines.
-const TASK_ACTIVITIES: Array<unknown> = [activities.makeOutputDirectory, activities.executeScript, activities.snapshotCanvasArchiveDownloads].map(
-    ({name}) => name,
-);
+const TASK_ACTIVITIES: Array<unknown> = [activities.makeOutputDirectory, activities.executeScript, activities.renderCanvas].map(({name}) => name);
 
 // Temporal logs each step of its own work with a long block of details, which buries the jobs.
 // Only its warnings show, on one line, and its errors in full.

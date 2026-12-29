@@ -92,12 +92,12 @@ async function run(work: Work, priorityKey: number, origin: TaskOrigin): Promise
         const {executeScript} = proxyActivities<typeof activities>({...options, taskQueue: TASK_QUEUE_SCRIPT});
         result = await executeScript(work.params, origin);
     } else {
-        const {snapshotCanvasArchiveDownloads} = proxyActivities<typeof activities>({
+        const {renderCanvas} = proxyActivities<typeof activities>({
             ...options,
             taskQueue: getExecuteQueue(work.params.tag),
             startToCloseTimeout: EXECUTE_TIMEOUT,
         });
-        result = await snapshotCanvasArchiveDownloads(work.params, origin);
+        result = await renderCanvas(work.params, origin);
     }
     const {machine, startedAt, finishedAt} = result;
     return {machine, startedAt, finishedAt};

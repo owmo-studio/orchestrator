@@ -4,15 +4,7 @@ import {NativeConnection, Worker, WorkerOptions} from '@temporalio/worker';
 import * as dotenv from 'dotenv';
 import {parseArgs} from 'util';
 import {Chrome} from '../capture/chrome';
-import {
-    executeScript,
-    findClosedWorkflows,
-    findOrphanedTasks,
-    listOpenJobs,
-    makeOutputDirectory,
-    removePayload,
-    snapshotCanvasArchiveDownloads,
-} from '../activities';
+import {executeScript, findClosedWorkflows, findOrphanedTasks, listOpenJobs, makeOutputDirectory, removePayload, renderCanvas} from '../activities';
 import {removeUnusedPayloads} from '../capture/payloads';
 import {getEnvironment} from '../common/environment';
 import {delay} from '../common/helpers';
@@ -123,8 +115,7 @@ async function run(): Promise<void> {
     const slot = new SharedSlot(profile.execute.map(getExecuteQueue), queue => hasWaitingTasks(client, connection, queue));
     for (const taskQueue of slot.queues) {
         const activities = {
-            snapshotCanvasArchiveDownloads: (...args: Parameters<typeof snapshotCanvasArchiveDownloads>) =>
-                slot.run(taskQueue, () => snapshotCanvasArchiveDownloads(...args)),
+            renderCanvas: (...args: Parameters<typeof renderCanvas>) => slot.run(taskQueue, () => renderCanvas(...args)),
         };
         workers.push(await Worker.create({...taskOptions, activities, taskQueue, tuner: createTuner(slot.getGate(taskQueue))}));
     }
