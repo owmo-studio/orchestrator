@@ -8,7 +8,7 @@ permissions:
     contents: read
 
 concurrency:
-    group: checks-${{ github.ref }}
+    group: checks-${{ github.ref }}-${{ github.event_name }}
     cancel-in-progress: true
 
 jobs:
@@ -27,3 +27,44 @@ jobs:
             # npm doesn't run Puppeteer's own install script.
             - run: npx puppeteer browsers install chrome
             - run: npm run check
+    app:
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 26
+                  cache: npm
+                  cache-dependency-path: |
+                      package-lock.json
+                      app/package-lock.json
+            - run: npm ci
+            - run: npm run app:install
+            # The app needs a screen, and this makes one.
+            - run: xvfb-run -a npm --prefix app run check
+            - run: npm run app:package -- -- --dir
+            - run: xvfb-run -a npm --prefix app run package:check
+    app-mac:
+        # GitHub often has no Mac free, which fails the check. So this only runs when started by hand, from the Actions page.
+        if: github.event_name == 'workflow_dispatch'
+        runs-on: macos-latest
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 26
+                  cache: npm
+                  cache-dependency-path: |
+                      package-lock.json
+                      app/package-lock.json
+            - run: npm ci
+            - run: npm run app:install
+            - run: npm --prefix app run check
+            - run: npm run app:package
+            - run: npm --prefix app run package:check

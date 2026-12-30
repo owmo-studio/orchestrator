@@ -22,6 +22,7 @@ The plain commands are for production. Add `:test` to all of them for a test:
 | See the jobs     | `npm run jobs`                                             | `npm run jobs:test`         |
 | Flush the queue  | `npm run flush`                                            | `npm run flush:test`        |
 | Retry everything | `npm run retry`                                            | `npm run retry:test`        |
+| Open the app     | `npm run app`, see [Render Manager](#render-manager)       | `npm run app:test`          |
 | Output           | A project folder in `OUTPUT_ROOT_PATH`                     | `out/` in this repo         |
 | Jobs             | Saved in a database, with daily backups                    | Gone when the server stops  |
 | Port and web UI  | 7233, http://localhost:8080                                | 7234, http://localhost:8234 |
@@ -141,6 +142,36 @@ After a crash, or after losing contact with the server, a task waits up to 5 min
 | `npm run jobs -- workers`              | Lists every worker, what it's doing and what it's waiting for      |
 
 For plain data in scripts, use `npm run -s jobs -- list --json`.
+
+### Render Manager
+
+A Mac app that shows the same jobs in a window. "Active" lists the jobs that are open, "Closed" the ones that are done, cancelled or failed, and "Workers" the workers. Open a job to see its sequences and frames, with 100 frames to a group in longer sequences, and click a row for its errors, its latest image and its settings.
+
+```bash
+npm run app:install
+npm run app
+```
+
+The first command is only needed once, and after an update. Machines that only render don't need the app.
+
+Right-click a row to change it. Select several with Shift or Command to change them together:
+
+| On a job                                                             | On a sequence, frame or script |
+| -------------------------------------------------------------------- | ------------------------------ |
+| Retry or skip what is failing, pause, resume, set priority or cancel | Retry or skip what is failing  |
+| Show its folder in Finder, or copy its path                          | The same, once it has a file   |
+
+- Skipping and cancelling ask first, because both are final.
+- Pausing a job and changing its priority also [flush the queue](#what-runs-next), so the change counts from the next task.
+- Changes and details need a running worker, like `npm run jobs`. The list of jobs doesn't.
+- Project, Status, Tag and Priority at the top choose which jobs show. A line above the list says when some are hidden. Changes never reach those.
+- A `>_` marks a script, and a picture marks a render. Workers shows where each one belongs, such as "entropy › Study › Frame 12 › encode.sh".
+- "Issue" is for something in the setup that holds work up without a failure. "No worker" means that no running worker executes the job's tag or runs its scripts. "No drive" means that a finished frame can't be saved. The rows above show it too.
+- Work that is lined up for a worker but hasn't started is "Queued". The rest is "Pending", which is `waiting` in `npm run jobs`.
+- "Elapsed" under Closed runs from the start of a job's first script or frame until the job ended, with any waiting in between.
+- Click a column heading to sort by it, again to turn it around, and once more for the order the jobs run in.
+
+To keep it in your Applications folder, run `npm run app:package`, open the `.dmg` in `app/release` and drag the app to Applications. It opens from there like any other app, and closing its window quits it. It asks for the production server's address the first time, such as `localhost:7233`. If macOS asks to let it find devices on your local network, allow it, or it can't reach a server on another machine. You can change that under System Settings > Privacy & Security > Local Network. To update it, do the same again. Apple hasn't signed it, so build it on the Mac that uses it.
 
 ### Where files go
 
@@ -319,6 +350,8 @@ Finish or cancel every job, including those that need attention, then stop every
 ## Checks
 
 `npm run check` checks types, code style and formatting, then runs the tests. GitHub runs the same command on every push.
+
+`npm --prefix app run check` does the same for the [Render Manager](#render-manager), once both are installed. GitHub runs it on Linux on every push. To check it on a Mac too, start "Checks" by hand on the Actions page. Its tests open the real app against a temporary Temporal server, never one that is already running. The app is in [`app/`](app), with its own `package.json`. It uses Orchestrator only through [`src/client.ts`](src/client.ts).
 
 ## License
 

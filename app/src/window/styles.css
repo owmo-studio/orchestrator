@@ -1,0 +1,43 @@
+@import 'tailwindcss';
+
+:root {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-size: 16px;
+    color-scheme: dark;
+    -webkit-font-smoothing: antialiased;
+}
+
+html,
+body,
+#root {
+    height: 100%;
+}
+
+body {
+    margin: 0;
+    background: #15171c;
+    color: #e4e4e7;
+    user-select: none;
+    cursor: default;
+}
+
+:focus-visible {
+    outline: 2px solid #60a5fa;
+    outline-offset: -2px;
+}
+
+@utility button {
+    @apply rounded-md border border-white/15 bg-white/5 px-3 py-1 text-xs font-medium whitespace-nowrap text-zinc-200 hover:bg-white/10 disabled:opacity-40;
+}
+
+@utility button-primary {
+    @apply border-blue-500 bg-blue-600 text-white hover:bg-blue-500;
+}
+
+@utility button-danger {
+    @apply border-red-500/50 bg-red-700 text-white hover:bg-red-600;
+}
+
+@utility field {
+    @apply rounded-md border border-white/15 bg-black/30 px-2.5 py-1 text-xs text-zinc-200 placeholder:text-zinc-500;
+}

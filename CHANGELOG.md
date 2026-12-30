@@ -1,10 +1,11 @@
 # Changelog
 
-## 0.19.0 — Unreleased
+## 0.19.0 — 2026-12-30
 
 Finish or cancel every job before you update, because workers can't continue one that uses the old name.
 
 - The task that renders a frame is now called `renderCanvas` instead of `snapshotCanvasArchiveDownloads`. A worker shows it as `render` instead of `capture`. Job files and settings stay the same.
+- A Mac app, the [Render Manager](README.md#render-manager), shows the queue, finished jobs and workers. Right-click a job, sequence or frame to retry, skip, pause, resume, cancel or change its priority. It's optional, and has its own install: `npm run app:install`, then `npm run app`.
 
 ## 0.18.0 — 2026-12-28
 
