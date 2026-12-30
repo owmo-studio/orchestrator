@@ -8,7 +8,7 @@ const {after, before, test} = require('node:test');
 const {CancelledFailure} = require('@temporalio/activity');
 const {MockActivityEnvironment} = require('@temporalio/testing');
 const JSZip = require('jszip');
-const {snapshotCanvasArchiveDownloads} = require('../src/activities/snapshotCanvasArchiveDownloads');
+const {renderCanvas} = require('../src/activities/renderCanvas');
 const {Chrome} = require('../src/capture/chrome');
 const {assertCompletePng} = require('../src/common/png');
 const {listProcesses} = require('../src/common/processGroup');
@@ -75,7 +75,7 @@ function fixture(t) {
     });
     const start = (status, {query = '', ...overrides} = {}) =>
         env.run(
-            snapshotCanvasArchiveDownloads,
+            renderCanvas,
             {
                 url: `http://127.0.0.1:${server.address().port}/?status=${status}${query}`,
                 seed: 'seed',

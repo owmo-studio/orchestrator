@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import {styleText} from 'util';
 
-// Such as "10:52:33  blue study: capture a frame 57 done in 32s".
+// Such as "10:52:33  blue study: render a frame 57 done in 32s".
 export function withTime(text: string): string {
     return `${new Date().toLocaleTimeString('en-GB')}  ${text}`;
 }

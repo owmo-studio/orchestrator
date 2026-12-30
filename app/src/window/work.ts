@@ -2,7 +2,7 @@ import type {JobSummary, TaskKind, WorkerTask} from '../../../src/client';
 import {getFileName, getProject} from './format';
 
 // What Orchestrator calls the task that renders a frame. It has only this one, and doesn't tell the app its name.
-export const RENDER_TASK = 'snapshotCanvasArchiveDownloads';
+export const RENDER_TASK = 'renderCanvas';
 export const SETUP_TASK = 'Make the folder';
 
 export interface Work {

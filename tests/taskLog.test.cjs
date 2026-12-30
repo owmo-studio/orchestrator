@@ -13,7 +13,7 @@ function fixture(t, origin = ORIGIN) {
     t.mock.timers.enable({apis: ['setInterval', 'Date']});
     const lines = [];
     t.mock.method(console, 'log', line => lines.push(line.replace(/^\d\d:\d\d:\d\d {2}/, '')));
-    const log = new TaskLog('capture a frame 57', origin);
+    const log = new TaskLog('render a frame 57', origin);
     t.after(() => log.close());
     return {lines, log};
 }
@@ -23,13 +23,13 @@ test('each event is one line, with the job, the task and how long it took', t =>
     log.started();
     t.mock.timers.tick(92_000);
     log.finished();
-    assert.deepEqual(lines, ['test: capture a frame 57 started', 'test: capture a frame 57 done in 1m 32s']);
+    assert.deepEqual(lines, ['test: render a frame 57 started', 'test: render a frame 57 done in 1m 32s']);
 });
 
 test('a task that runs again says which run it is', t => {
     const {lines, log} = fixture(t, {jobName: 'blue', run: 2});
     log.started();
-    assert.deepEqual(lines, ['blue: capture a frame 57 started, run 2']);
+    assert.deepEqual(lines, ['blue: render a frame 57 started, run 2']);
 });
 
 test('trouble stands out with a word and a colour, and says when it tries again and what to do', t => {
@@ -42,8 +42,8 @@ test('trouble stands out with a word and a colour, and says when it tries again 
     log.failed(new DriveUnavailable('/Volumes/Renders is not connected to this machine. Connect it, then retry'), false);
     const next = 'Tries again in 4m 0s, or at once with "npm run retry:test".';
     assert.deepEqual(lines, [
-        ` FAILED  blue: capture a frame 57, after 8s\n          Artwork page error: x is not defined\n          ${next}`,
-        ` DRIVE MISSING  blue: capture a frame 57, after 8s\n          /Volumes/Renders is not connected to this machine. Connect it, then retry\n          ${next}`,
+        ` FAILED  blue: render a frame 57, after 8s\n          Artwork page error: x is not defined\n          ${next}`,
+        ` DRIVE MISSING  blue: render a frame 57, after 8s\n          /Volumes/Renders is not connected to this machine. Connect it, then retry\n          ${next}`,
     ]);
     process.env.FORCE_COLOR = '1';
     log.failed(new Error('broken'), false);
@@ -75,7 +75,7 @@ test('a finished frame that cannot be saved says so every five minutes and in th
     log.waitingToSave(null);
     assert.equal(titles.pop(), 'Production worker: default');
     t.mock.timers.tick(20 * 60 * 1000);
-    assert.deepEqual(lines.slice(5), ['test: capture a frame 57 can be saved now, because its folder is back']);
+    assert.deepEqual(lines.slice(5), ['test: render a frame 57 can be saved now, because its folder is back']);
 
     // So does the end of the task, such as when its job is cancelled.
     log.waitingToSave('/Volumes/Renders');
@@ -91,7 +91,7 @@ test('work that is stopped, cancelled or handed back is not called a failure', t
     log.failed(new CancelledFailure('CANCELLED'), true);
     log.failed(new CancelledFailure('The job ended'), false);
     assert.deepEqual(
-        lines.map(line => line.replace('test: capture a frame 57 ', '')),
+        lines.map(line => line.replace('test: render a frame 57 ', '')),
         ['stopped and handed back', 'cancelled', 'cancelled'],
     );
 });
@@ -113,7 +113,7 @@ test('output shows once a minute, and only the latest', t => {
     for (let sample = 1; sample <= 500; sample++) log.progress(`Sample ${sample}/2000\n`);
     assert.deepEqual(lines, []);
     t.mock.timers.tick(60_000);
-    assert.deepEqual(lines, ['test: capture a frame 57 after 1m 0s: Sample 500/2000']);
+    assert.deepEqual(lines, ['test: render a frame 57 after 1m 0s: Sample 500/2000']);
     t.mock.timers.tick(60_000);
     assert.equal(lines.length, 1, 'nothing new to show');
     log.progress('frame= 10\rframe= 20\r');
@@ -129,7 +129,7 @@ test('an artwork that keeps reporting errors shows each once, and three at most'
     const {lines, log} = fixture(t);
     for (const text of ['a', 'a', 'b\nat x.js', 'a', 'c', 'd', 'e']) log.problem(text);
     assert.deepEqual(
-        lines.map(line => line.replace('test: capture a frame 57 reported an error: ', '')),
+        lines.map(line => line.replace('test: render a frame 57 reported an error: ', '')),
         ['a', 'b', 'c'],
     );
 });
@@ -137,7 +137,7 @@ test('an artwork that keeps reporting errors shows each once, and three at most'
 test("an error is cut before it's sent to Temporal, with its stack", async t => {
     t.mock.method(console, 'log', () => {});
     const error = new Error(`Shader failed: ${'code '.repeat(200_000)} at line 7`);
-    const run = work => new MockActivityEnvironment().run(() => runTask({...ORIGIN, label: 'capture a'}, work));
+    const run = work => new MockActivityEnvironment().run(() => runTask({...ORIGIN, label: 'render a'}, work));
     const rejected = await run(async () => {
         throw error;
     }).catch(err => err);

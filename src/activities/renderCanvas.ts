@@ -72,9 +72,9 @@ function pad(num: number) {
     return num < 10 ? '0' + num : num;
 }
 
-export async function snapshotCanvasArchiveDownloads(params: RenderFrame, origin: TaskOrigin): Promise<Output & TaskResult> {
+export async function renderCanvas(params: RenderFrame, origin: TaskOrigin): Promise<Output & TaskResult> {
     const frame = params.frame.isPadded ? ` frame ${params.frame.index}` : '';
-    return runTask({...origin, label: `capture ${params.seed}${frame}`}, (signal, task) => capture(params, signal, task));
+    return runTask({...origin, label: `render ${params.seed}${frame}`}, (signal, task) => capture(params, signal, task));
 }
 
 async function capture(params: RenderFrame, signal: AbortSignal, task: RunningTask): Promise<Output> {
